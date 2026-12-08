@@ -55,8 +55,8 @@ func (rM *InMemoryReadModel[T]) Get(_ context.Context, query AggregateMatcher[T]
 }
 
 func (rM *InMemoryReadModel[T]) create(aggregate *T) error {
-	rM.RWMutex.Lock()
-	defer rM.RWMutex.Unlock()
+	rM.Lock()
+	defer rM.Unlock()
 
 	rM.aggregates = append(rM.aggregates, aggregate)
 
@@ -74,8 +74,8 @@ func (rM *InMemoryReadModel[T]) update(aggregateId uuid.UUID, fnRepo func(aggreg
 		return fmt.Errorf("error updating aggregate: %w", err)
 	}
 
-	rM.RWMutex.Lock()
-	defer rM.RWMutex.Unlock()
+	rM.Lock()
+	defer rM.Unlock()
 	*aggregates[0] = updated
 
 	return nil
@@ -84,9 +84,9 @@ func (rM *InMemoryReadModel[T]) update(aggregateId uuid.UUID, fnRepo func(aggreg
 func (rM *InMemoryReadModel[T]) delete(aggregateId uuid.UUID) error {
 	for i, aggregate := range rM.aggregates {
 		if (*aggregate).AggregateId() == aggregateId {
-			rM.RWMutex.Lock()
+			rM.Lock()
 			rM.aggregates = append(rM.aggregates[:i], rM.aggregates[i+1:]...)
-			rM.RWMutex.Unlock()
+			rM.Unlock()
 			return nil
 		}
 	}
