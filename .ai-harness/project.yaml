@@ -10,6 +10,7 @@ workflows:
 checks:
   - "test -z \"$(gofmt -l .)\""
   - "go vet -tags=unit ./..."
+  - "golangci-lint run --build-tags=unit ./..."
   - "go test -tags=unit -count=1 ./..."
 
 # Per-repository agent settings (optional):
