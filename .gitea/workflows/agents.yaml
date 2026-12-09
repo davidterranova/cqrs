@@ -18,7 +18,7 @@ jobs:
     runs-on: arm64
     timeout-minutes: 55
     container:
-      image: git.cbx95.kitesize.fr/ai-bot/harness-runner:v0.5.1-go
+      image: git.cbx95.kitesize.fr/ai-bot/harness-runner:v0.5.2-go
       credentials:
         username: ai-bot
         password: ${{ secrets.AI_BOT_TOKEN }}
