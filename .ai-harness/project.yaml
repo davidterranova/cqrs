@@ -6,7 +6,7 @@ workflows:
     feature: 3
 
 # Must pass, in this order, before an agent's change is pushed. They run in the checkout, inside
-# the runner image (git.cbx95.kitesize.fr/ai-bot/harness-runner:v0.6.0-go).
+# the runner image (git.cbx95.kitesize.fr/ai-bot/harness-runner:v0.8.0-go).
 checks:
   - "test -z \"$(gofmt -l .)\""
   - "go vet -tags=unit ./..."
