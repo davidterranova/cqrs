@@ -4,6 +4,8 @@ For the sack of the example, we just go through a CRUD use case.
 Feel free to implement the read model with the appropriate database architecture
 that matches your usecase.
 
+Contributing: see [CLAUDE.md](./CLAUDE.md) for the repository conventions (layout, tests, checks).
+
 ## Write model: creating a new aggregate
 
 1. Define a new struct that embed `eventsourcing.AggregateBase`
