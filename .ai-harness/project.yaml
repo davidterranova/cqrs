@@ -3,7 +3,8 @@
 workflows:
   default: feature
   enabled:   # the version new tickets are pinned to; existing tickets keep theirs
-    feature: 3
+    feature: 4
+    bug: 1
 
 # Must pass, in this order, before an agent's change is pushed. They run in the checkout, inside
 # the runner image (git.cbx95.kitesize.fr/ai-bot/harness-runner:v0.8.0-go).
