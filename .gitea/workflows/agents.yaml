@@ -18,7 +18,7 @@ jobs:
     runs-on: arm64
     timeout-minutes: 55
     container:
-      image: git.cbx95.kitesize.fr/ai-bot/harness-runner:v0.5.2-go
+      image: git.cbx95.kitesize.fr/ai-bot/harness-runner:v0.6.0-go
       credentials:
         username: ai-bot
         password: ${{ secrets.AI_BOT_TOKEN }}
@@ -28,6 +28,7 @@ jobs:
       GITEA_TOKEN: ${{ secrets.AI_BOT_TOKEN }}
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       HARNESS_ALLOWED_USERS: ${{ vars.HARNESS_ALLOWED_USERS }}
+      HARNESS_PAUSED: ${{ vars.HARNESS_PAUSED }}   # "true" stops every agent (kill switch)
     steps:
       - name: Check out the repository
         # The token goes in a one-off header, never into .git/config where an agent could read it.
