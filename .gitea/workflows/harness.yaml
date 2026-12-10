@@ -17,11 +17,11 @@ concurrency:
 
 jobs:
   board-sync:
-    # The runner image is built for arm64 only so far.
-    runs-on: arm64
+    # Light and frequent: either runner (the image is multi-arch since v0.9.0).
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     container:
-      image: git.cbx95.kitesize.fr/ai-bot/harness-runner:v0.8.1
+      image: git.cbx95.kitesize.fr/ai-bot/harness-runner:v0.9.0
       credentials:
         username: ai-bot
         password: ${{ secrets.AI_BOT_TOKEN }}

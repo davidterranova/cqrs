@@ -14,11 +14,12 @@ on:
 jobs:
   dispatch:
     if: github.event_name == 'issues' || github.event.sender.login != vars.HARNESS_BOT_LOGIN
-    # The runner image is built for arm64 only so far.
-    runs-on: arm64
+    # Agent runs build and test code: they go to the amd64 runner (the ThinkCentre), several times
+    # faster than the Pi. The image is multi-arch since v0.9.0.
+    runs-on: amd64
     timeout-minutes: 55
     container:
-      image: git.cbx95.kitesize.fr/ai-bot/harness-runner:v0.8.1-go
+      image: git.cbx95.kitesize.fr/ai-bot/harness-runner:v0.9.0-go
       credentials:
         username: ai-bot
         password: ${{ secrets.AI_BOT_TOKEN }}
