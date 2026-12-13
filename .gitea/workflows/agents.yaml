@@ -14,28 +14,28 @@ on:
 jobs:
   dispatch:
     if: github.event_name == 'issues' || github.event.sender.login != vars.HARNESS_BOT_LOGIN
-    # Agent runs build and test code: they go to the amd64 runner (the ThinkCentre), several times
-    # faster than the Pi. The image is multi-arch since v0.9.0.
-    runs-on: amd64
+    # Agent runs build and test code: they go to the runners meant for it (see docs/onboarding.md),
+    # not to the Pi. The image is multi-arch since v0.9.0.
+    runs-on: agent
     timeout-minutes: 55
     container:
-      image: git.cbx95.kitesize.fr/ai-bot/harness-runner:v0.9.0-go
+      image: git.cbx95.kitesize.fr/ai-bot/harness-runner:v0.10.0-go
       credentials:
         username: ai-bot
         password: ${{ secrets.AI_BOT_TOKEN }}
     env:
-      GITEA_URL: ${{ github.server_url }}
-      GITEA_REPO: ${{ github.repository }}
-      GITEA_TOKEN: ${{ secrets.AI_BOT_TOKEN }}
+      FORGE_KIND: gitea
+      FORGE_URL: ${{ github.server_url }}
+      FORGE_REPO: ${{ github.repository }}
+      FORGE_TOKEN: ${{ secrets.AI_BOT_TOKEN }}
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       HARNESS_ALLOWED_USERS: ${{ vars.HARNESS_ALLOWED_USERS }}
       HARNESS_PAUSED: ${{ vars.HARNESS_PAUSED }}   # "true" stops every agent (kill switch)
     steps:
       - name: Check out the repository
-        # The token goes in a one-off header, never into .git/config where an agent could read it.
-        run: |
-          auth=$(printf 'ai-bot:%s' "$GITEA_TOKEN" | base64 -w0)
-          git -c "http.extraHeader=Authorization: Basic $auth" clone --quiet --depth 100 "$GITEA_URL/$GITEA_REPO.git" /tmp/repo
+        # The bot's credentials go in a one-off header, never into .git/config where an agent could
+        # read them.
+        run: harness clone --depth 100 /tmp/repo
       - name: Run the agents that are due
         working-directory: /tmp/repo
         run: harness dispatch --issue "${{ github.event.issue.number || github.event.pull_request.number }}"

@@ -1,6 +1,6 @@
 ---
 name: feature
-about: A feature ticket. It starts in Todo on the Feature board; moving it on runs the harness's agents.
+about: A feature ticket. It starts in Refinement on the Feature board. Comment `/ai` commands on it to move it on.
 labels:
   - workflow/feature
 ---
