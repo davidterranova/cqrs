@@ -1,6 +1,6 @@
 ---
 name: bug
-about: A bug ticket. It starts in Triage on the Bugs board; moving it on runs the harness's agents.
+about: A bug ticket. It starts in Triage on the Bugs board. Comment `/ai` commands on it to move it on.
 labels:
   - workflow/bug
 ---
