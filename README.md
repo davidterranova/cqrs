@@ -256,7 +256,9 @@ an optional user factory, the aggregate factory, the event registrations, the ou
 the publisher batch size and backoff, an optional event stream (an in-memory one is created when there is none,
 with `EventStreamBuffer` as its buffer) and the created and deleted event types of the read model.
 An invalid configuration returns an error wrapping `eventsourcing.ErrInvalidConfig` that names the field.
-The publisher is not started: the application starts it (`go stack.Publisher.Run(ctx)`).
+With `Outbox`, `cqrs.New` starts the publisher, which runs until `ctx` is done; without `Outbox` it starts none.
+Set `ManualPublisher: true` to keep it stopped and start it yourself (`go stack.Publisher.Run(ctx)`).
+A publisher runs one loop at a time: `Run` on a running publisher returns at once and logs an error.
 The admin app is built from the result: `admin.NewApp(stack)`.
 The individual constructors stay exported for custom wiring.
 
@@ -286,7 +288,8 @@ func run(ctx context.Context, name string) (*Group, error) {
 	defer cancel()
 
 	// one call wires the write model (events stored in memory, with an outbox to publish them)
-	// and the read model (fed from an in-memory event stream)
+	// and the read model (fed from an in-memory event stream); with the outbox, New also starts the publisher,
+	// which moves the stored events from the outbox to the stream until ctx is done
 	stack, err := cqrs.New(ctx, cqrs.Config[Group]{
 		Repository:         eventrepository.NewInMemoryEventRepository(),
 		AggregateFactory:   NewGroup,
@@ -306,9 +309,6 @@ func run(ctx context.Context, name string) (*Group, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to create group: %w", err)
 	}
-
-	// the publisher moves the stored events from the outbox to the stream
-	go stack.Publisher.Run(ctx)
 
 	groups := NewInMemoryReadModel(stack.ReadModel)
 
