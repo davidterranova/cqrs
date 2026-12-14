@@ -10,6 +10,9 @@ on:
     types: [opened, reopened, labeled, unlabeled]
   pull_request_review:
     types: [submitted]
+  # A line comment of a pull request's diff: `/ai ask` there is answered in the line's thread.
+  pull_request_review_comment:
+    types: [created]
 
 jobs:
   dispatch:
@@ -19,7 +22,7 @@ jobs:
     runs-on: agent
     timeout-minutes: 55
     container:
-      image: git.cbx95.kitesize.fr/ai-bot/harness-runner:v0.11.0-go
+      image: git.cbx95.kitesize.fr/ai-bot/harness-runner:v0.12.0-go
       credentials:
         username: ai-bot
         password: ${{ secrets.AI_BOT_TOKEN }}

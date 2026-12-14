@@ -5,6 +5,9 @@ name: harness
 on:
   issues:
     types: [opened, reopened, closed, labeled, unlabeled]
+  # A part merged into a branch other than the default one is not closed by the platform.
+  pull_request:
+    types: [closed]
   push:
     branches: [main]
     paths: [".ai-harness/**"]
@@ -13,7 +16,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: harness-${{ github.event.issue.number || 'reconcile' }}
+  group: harness-${{ github.event.issue.number || github.event.pull_request.number || 'reconcile' }}
 
 jobs:
   board-sync:
@@ -21,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     container:
-      image: git.cbx95.kitesize.fr/ai-bot/harness-runner:v0.11.0
+      image: git.cbx95.kitesize.fr/ai-bot/harness-runner:v0.12.0
       credentials:
         username: ai-bot
         password: ${{ secrets.AI_BOT_TOKEN }}
@@ -41,6 +44,9 @@ jobs:
       - name: Sync the ticket
         if: github.event_name == 'issues'
         run: harness sync-issue --issue "${{ github.event.issue.number }}" --sender "${{ github.event.sender.login }}"
+      - name: Close the part a pull request implemented
+        if: github.event_name == 'pull_request'
+        run: harness sync-pull --pull "${{ github.event.pull_request.number }}"
       - name: Reconcile labels, boards and tickets
-        if: github.event_name != 'issues'
+        if: github.event_name != 'issues' && github.event_name != 'pull_request'
         run: harness reconcile
