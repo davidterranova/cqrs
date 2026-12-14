@@ -30,7 +30,8 @@ func run(ctx context.Context, name string) (*Group, error) {
 	defer cancel()
 
 	// one call wires the write model (events stored in memory, with an outbox to publish them)
-	// and the read model (fed from an in-memory event stream)
+	// and the read model (fed from an in-memory event stream); with the outbox, New also starts the publisher,
+	// which moves the stored events from the outbox to the stream until ctx is done
 	stack, err := cqrs.New(ctx, cqrs.Config[Group]{
 		Repository:         eventrepository.NewInMemoryEventRepository(),
 		UserFactory:        newUser,
@@ -51,9 +52,6 @@ func run(ctx context.Context, name string) (*Group, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to create group: %w", err)
 	}
-
-	// the publisher moves the stored events from the outbox to the stream
-	go stack.Publisher.Run(ctx)
 
 	groups := NewInMemoryReadModel(stack.ReadModel)
 

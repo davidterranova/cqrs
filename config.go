@@ -42,6 +42,9 @@ type Config[T eventsourcing.Aggregate] struct {
 	PublisherBatchSize int
 	// PublisherBackoff turns the backoff of the publisher on
 	PublisherBackoff bool
+	// ManualPublisher leaves the publisher stopped, so the application starts Stack.Publisher itself.
+	// By default, New starts the publisher when Outbox is set. It has no effect without Outbox.
+	ManualPublisher bool
 
 	// EventStream receives the published events; when nil, an in-memory event stream is created
 	EventStream eventsourcing.EventStream[T]
