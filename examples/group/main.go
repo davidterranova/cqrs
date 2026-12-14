@@ -34,7 +34,7 @@ func run(ctx context.Context, name string) (*Group, error) {
 	registry := eventsourcing.NewEventRegistry[Group]()
 	RegisterEvents(registry)
 	store := eventsourcing.NewEventStore[Group](repository, registry, newUser, true)
-	commandHandler := eventsourcing.NewCommandHandler[Group](store, NewGroup, eventsourcing.CacheOption{})
+	commandHandler := eventsourcing.NewCommandHandler[Group](store, registry, NewGroup, eventsourcing.CacheOption{})
 
 	// read model: it is fed from the event stream
 	stream := eventstream.NewInMemoryPubSub[Group](ctx, 10)

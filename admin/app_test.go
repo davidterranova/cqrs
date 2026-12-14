@@ -46,7 +46,7 @@ func (u *user) FromString(s string) (err error) {
 }
 
 type created struct {
-	*eventsourcing.EventBase[counter]
+	eventsourcing.EventBase[counter]
 }
 
 func (e created) Apply(c *counter) error {
@@ -56,7 +56,7 @@ func (e created) Apply(c *counter) error {
 }
 
 type incremented struct {
-	*eventsourcing.EventBase[counter]
+	eventsourcing.EventBase[counter]
 	By int
 }
 
@@ -73,14 +73,10 @@ type createAndIncrement struct {
 }
 
 func (c createAndIncrement) Apply(*counter) ([]eventsourcing.Event[counter], error) {
-	newBase := func(t eventsourcing.EventType) *eventsourcing.EventBase[counter] {
-		return eventsourcing.NewEventBase[counter](aggType, t, c.AggregateId(), c.IssuedBy())
-	}
-
 	return []eventsourcing.Event[counter]{
-		&created{EventBase: newBase(evtCreated)},
-		&incremented{EventBase: newBase(evtIncrBy), By: incrementBy},
-		&incremented{EventBase: newBase(evtIncrBy), By: incrementBy},
+		&created{},
+		&incremented{By: incrementBy},
+		&incremented{By: incrementBy},
 	}, nil
 }
 
@@ -88,13 +84,13 @@ func TestAppLoadAggregate(t *testing.T) {
 	repo := eventrepository.NewInMemoryEventRepository()
 	registry := eventsourcing.NewEventRegistry[counter]()
 	registry.Register(evtCreated, func() eventsourcing.Event[counter] {
-		return &created{EventBase: &eventsourcing.EventBase[counter]{}}
+		return &created{}
 	})
 	registry.Register(evtIncrBy, func() eventsourcing.Event[counter] {
-		return &incremented{EventBase: &eventsourcing.EventBase[counter]{}}
+		return &incremented{}
 	})
 	store := eventsourcing.NewEventStore[counter](repo, registry, newUser, true)
-	handler := eventsourcing.NewCommandHandler[counter](store, newCounter, eventsourcing.CacheOption{Disabled: true})
+	handler := eventsourcing.NewCommandHandler[counter](store, registry, newCounter, eventsourcing.CacheOption{Disabled: true})
 
 	id := uuid.New()
 	_, err := handler.HandleCommand(context.Background(), createAndIncrement{

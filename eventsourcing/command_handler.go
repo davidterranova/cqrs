@@ -39,6 +39,7 @@ type AggregateFactory[T Aggregate] func() *T
 
 type commandHandler[T Aggregate] struct {
 	eventStore EventStore[T]
+	registry   EventRegistry[T]
 	factory    AggregateFactory[T]
 	cache      Cache[uuid.UUID, *T]
 }
@@ -46,9 +47,11 @@ type commandHandler[T Aggregate] struct {
 // NewCommandHandler creates a new command handler
 // cacheOption is used to configure the command handler cache and reduce the number of calls to the event store
 // if cacheOption.Disabled is set to true, the cache will be disabled
-func NewCommandHandler[T Aggregate](eventStore EventStore[T], factory AggregateFactory[T], cacheOption CacheOption) *commandHandler[T] {
+// registry gives the event type of the events emitted by commands
+func NewCommandHandler[T Aggregate](eventStore EventStore[T], registry EventRegistry[T], factory AggregateFactory[T], cacheOption CacheOption) *commandHandler[T] {
 	cmdHandler := &commandHandler[T]{
 		eventStore: eventStore,
+		registry:   registry,
 		factory:    factory,
 		cache:      NewCache[uuid.UUID, *T](cacheOption),
 	}
@@ -145,7 +148,10 @@ func (h *commandHandler[T]) ApplyCommand(ctx context.Context, aggregate *T, c Co
 		return nil, fmt.Errorf("command (%T) is invalid for aggregate(%s#%s): %w", c, agg.AggregateType(), agg.AggregateId(), err)
 	}
 
-	assignVersions(events, firstEventVersion(aggregateId, aggregateVersion))
+	err = h.completeEvents(c, agg.AggregateType(), firstEventVersion(aggregateId, aggregateVersion), events)
+	if err != nil {
+		return nil, fmt.Errorf("command (%T) emitted an invalid event on aggregate(%s#%s): %w", c, agg.AggregateType(), aggregateId, err)
+	}
 
 	// return events
 	return events, nil
@@ -161,19 +167,33 @@ func firstEventVersion(aggregateId uuid.UUID, aggregateVersion int) int {
 	return aggregateVersion + 1
 }
 
-// assignVersions numbers events in order from first, overwriting any version set by the command
-func assignVersions[T Aggregate](events []Event[T], first int) {
+// completeEvents sets the base of each event emitted by a command, overwriting any value set by the command:
+// a new event id, the issue time, the event type (from the registration of its Go type),
+// the aggregate type, the aggregate id and the issuer of the command, and the version (numbered from first).
+// It fails before changing any event if one of them cannot be completed.
+func (h *commandHandler[T]) completeEvents(c Command[T], aggregateType AggregateType, first int, events []Event[T]) error {
+	bases := make([]baseSetter[T], len(events))
+	eventTypes := make([]EventType, len(events))
 	for i, e := range events {
-		e.SetBase(*NewEventBaseFromRepository[T](
-			e.Id(),
-			e.EventType(),
-			e.IssuedBy(),
-			e.IssuedAt(),
-			e.AggregateType(),
-			e.AggregateId(),
-			first+i,
-		))
+		eventType, err := h.registry.EventTypeOf(e)
+		if err != nil {
+			return fmt.Errorf("event #%d: %w", i, err)
+		}
+
+		setter, ok := e.(baseSetter[T])
+		if !ok {
+			return fmt.Errorf("event #%d: %T does not embed an EventBase", i, e)
+		}
+		bases[i], eventTypes[i] = setter, eventType
 	}
+
+	for i, setter := range bases {
+		if !setter.setBase(newEventBase[T](eventTypes[i], aggregateType, c.AggregateId(), first+i, c.IssuedBy())) {
+			return fmt.Errorf("event #%d: %T embeds a nil EventBase", i, events[i])
+		}
+	}
+
+	return nil
 }
 
 func (h *commandHandler[T]) ApplyEvents(ctx context.Context, aggregate *T, events ...Event[T]) (*T, error) {

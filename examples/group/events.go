@@ -2,7 +2,6 @@ package main
 
 import (
 	"github.com/davidterranova/cqrs/eventsourcing"
-	"github.com/google/uuid"
 )
 
 const (
@@ -11,35 +10,20 @@ const (
 )
 
 // RegisterEvents registers events so they can be hydrated from the event store
+// and so the command handler finds the event type of the events a command returns
 func RegisterEvents(registry eventsourcing.EventRegistry[Group]) {
 	registry.Register(EvtTypeGroupCreated, func() eventsourcing.Event[Group] {
-		return &EvtGroupCreated{
-			EventBase: &eventsourcing.EventBase[Group]{},
-		}
+		return &EvtGroupCreated{}
 	})
 	registry.Register(EvtTypeGroupNameSet, func() eventsourcing.Event[Group] {
-		return &EvtGroupNameSet{
-			EventBase: &eventsourcing.EventBase[Group]{},
-		}
+		return &EvtGroupNameSet{}
 	})
 }
 
 // EvtGroupCreated is emitted when a group is created
 type EvtGroupCreated struct {
-	*eventsourcing.EventBase[Group]
-}
-
-// NewEvtGroupCreated is a helper to create a new EvtGroupCreated event
-// with the appropriate event base
-func NewEvtGroupCreated(aggregateId uuid.UUID, createdBy eventsourcing.User) *EvtGroupCreated {
-	return &EvtGroupCreated{
-		EventBase: eventsourcing.NewEventBase[Group](
-			GroupAggregateType,
-			EvtTypeGroupCreated,
-			aggregateId,
-			createdBy,
-		),
-	}
+	// the base (event id, type, aggregate id, issuer, ..) is set by the command handler
+	eventsourcing.EventBase[Group]
 }
 
 // Apply performs the changes on the aggregate
@@ -53,23 +37,11 @@ func (e EvtGroupCreated) Apply(g *Group) error {
 
 // EvtGroupNameSet is emitted when name is set
 type EvtGroupNameSet struct {
-	*eventsourcing.EventBase[Group]
+	eventsourcing.EventBase[Group]
 	// Name is the new name of the group
 	//! Make sure to have all the properties of the event exported
 	//! or they will not be marshalled / unmarshalled properly
 	Name string
-}
-
-func NewEvtGroupNameSet(aggregateId uuid.UUID, updatedBy eventsourcing.User, name string) *EvtGroupNameSet {
-	return &EvtGroupNameSet{
-		EventBase: eventsourcing.NewEventBase[Group](
-			GroupAggregateType,
-			EvtTypeGroupNameSet,
-			aggregateId,
-			updatedBy,
-		),
-		Name: name,
-	}
 }
 
 func (e EvtGroupNameSet) Apply(g *Group) error {

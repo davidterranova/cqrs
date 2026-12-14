@@ -47,7 +47,13 @@ func (g Group) Name() string {
 2. Define and register events (`events.go`)
 
 The command handler numbers the events a command returns, in order: from 0 for a new aggregate,
-from the current version + 1 for an existing one. Events do not carry a version you set.
+from the current version + 1 for an existing one. It also sets the rest of the event base before
+applying the events: a new event id, the issue time (UTC), the aggregate type of the aggregate,
+the aggregate id and the issuer of the command, and the event type of the registration of the event's Go type.
+A command therefore returns events built from their payload only: embed `eventsourcing.EventBase[T]` by value,
+return pointers (`&EvtGroupNameSet{Name: name}`), and register the Go type under one event type.
+A command that returns an unregistered event fails with `ErrUnknownEventType`, and a Go type registered
+under two event types fails with `ErrEventAlreadyRegistered`.
 
 ```go
 const (
@@ -56,35 +62,20 @@ const (
 )
 
 // RegisterEvents registers events so they can be hydrated from the event store
+// and so the command handler finds the event type of the events a command returns
 func RegisterEvents(registry eventsourcing.EventRegistry[Group]) {
 	registry.Register(EvtTypeGroupCreated, func() eventsourcing.Event[Group] {
-		return &EvtGroupCreated{
-			EventBase: &eventsourcing.EventBase[Group]{},
-		}
+		return &EvtGroupCreated{}
 	})
 	registry.Register(EvtTypeGroupNameSet, func() eventsourcing.Event[Group] {
-		return &EvtGroupNameSet{
-			EventBase: &eventsourcing.EventBase[Group]{},
-		}
+		return &EvtGroupNameSet{}
 	})
 }
 
 // EvtGroupCreated is emitted when a group is created
 type EvtGroupCreated struct {
-	*eventsourcing.EventBase[Group]
-}
-
-// NewEvtGroupCreated is a helper to create a new EvtGroupCreated event
-// with the appropriate event base
-func NewEvtGroupCreated(aggregateId uuid.UUID, createdBy eventsourcing.User) *EvtGroupCreated {
-	return &EvtGroupCreated{
-		EventBase: eventsourcing.NewEventBase[Group](
-			GroupAggregateType,
-			EvtTypeGroupCreated,
-			aggregateId,
-			createdBy,
-		),
-	}
+	// the base (event id, type, aggregate id, issuer, ..) is set by the command handler
+	eventsourcing.EventBase[Group]
 }
 
 // Apply performs the changes on the aggregate
@@ -98,23 +89,11 @@ func (e EvtGroupCreated) Apply(g *Group) error {
 
 // EvtGroupNameSet is emitted when name is set
 type EvtGroupNameSet struct {
-	*eventsourcing.EventBase[Group]
+	eventsourcing.EventBase[Group]
 	// Name is the new name of the group
 	//! Make sure to have all the properties of the event exported
 	//! or they will not be marshalled / unmarshalled properly
 	Name string
-}
-
-func NewEvtGroupNameSet(aggregateId uuid.UUID, updatedBy eventsourcing.User, name string) *EvtGroupNameSet {
-	return &EvtGroupNameSet{
-		EventBase: eventsourcing.NewEventBase[Group](
-			GroupAggregateType,
-			EvtTypeGroupNameSet,
-			aggregateId,
-			updatedBy,
-		),
-		Name: name,
-	}
 }
 
 func (e EvtGroupNameSet) Apply(g *Group) error {
@@ -183,9 +162,9 @@ func (c cmdCreate) Apply(aggregate *Group) ([]eventsourcing.Event[Group], error)
 
 	return []eventsourcing.Event[Group]{
 		// the new group is created
-		NewEvtGroupCreated(c.AggregateId(), c.IssuedBy()),
+		&EvtGroupCreated{},
 		// the name is set
-		NewEvtGroupNameSet(c.AggregateId(), c.IssuedBy(), c.Name),
+		&EvtGroupNameSet{Name: c.Name},
 	}, nil
 }
 ```
@@ -333,7 +312,7 @@ func run(ctx context.Context, name string) (*Group, error) {
 	registry := eventsourcing.NewEventRegistry[Group]()
 	RegisterEvents(registry)
 	store := eventsourcing.NewEventStore[Group](repository, registry, newUser, true)
-	commandHandler := eventsourcing.NewCommandHandler[Group](store, NewGroup, eventsourcing.CacheOption{})
+	commandHandler := eventsourcing.NewCommandHandler[Group](store, registry, NewGroup, eventsourcing.CacheOption{})
 
 	// read model: it is fed from the event stream
 	stream := eventstream.NewInMemoryPubSub[Group](ctx, 10)

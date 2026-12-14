@@ -17,16 +17,23 @@ type EventBase[T Aggregate] struct {
 	aggregateVersion int
 }
 
-// NewEventBase creates the base of an event emitted by a command.
-// The version is set to 0: the command handler numbers the events it receives from a command.
-func NewEventBase[T Aggregate](aggregateType AggregateType, eventType EventType, aggregateId uuid.UUID, issuedBy User) *EventBase[T] {
-	return &EventBase[T]{
-		eventId:       uuid.New(),
-		eventIssuedBy: issuedBy,
-		eventIssuesAt: time.Now().UTC(),
-		eventType:     eventType,
-		aggregateType: aggregateType,
-		aggregateId:   aggregateId,
+// baseSetter is implemented by every event that embeds an EventBase[T]:
+// the command handler and the registry use it to fill in the base of an event.
+type baseSetter[T Aggregate] interface {
+	setBase(EventBase[T]) bool
+}
+
+// newEventBase creates the base of an event emitted by a command:
+// a new event id and the current time (UTC).
+func newEventBase[T Aggregate](eventType EventType, aggregateType AggregateType, aggregateId uuid.UUID, version int, issuedBy User) EventBase[T] {
+	return EventBase[T]{
+		eventId:          uuid.New(),
+		eventIssuedBy:    issuedBy,
+		eventIssuesAt:    time.Now().UTC(),
+		eventType:        eventType,
+		aggregateType:    aggregateType,
+		aggregateId:      aggregateId,
+		aggregateVersion: version,
 	}
 }
 
@@ -70,7 +77,12 @@ func (e EventBase[T]) AggregateVersion() int {
 	return e.aggregateVersion
 }
 
-func (e *EventBase[T]) SetBase(base EventBase[T]) {
+// setBase overwrites the base of the event. It returns false when the receiver is nil,
+// which is the case of an event that embeds a nil *EventBase[T].
+func (e *EventBase[T]) setBase(base EventBase[T]) bool {
+	if e == nil {
+		return false
+	}
 	e.eventId = base.eventId
 	e.eventIssuesAt = base.eventIssuesAt
 	e.eventIssuedBy = base.eventIssuedBy
@@ -78,6 +90,8 @@ func (e *EventBase[T]) SetBase(base EventBase[T]) {
 	e.aggregateType = base.aggregateType
 	e.aggregateId = base.aggregateId
 	e.aggregateVersion = base.aggregateVersion
+
+	return true
 }
 
 func (e EventBase[T]) String() string {
