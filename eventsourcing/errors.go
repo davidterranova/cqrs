@@ -8,4 +8,5 @@ var (
 	ErrInvalidAggregateType   = errors.New("invalid aggregate type")
 	ErrUnknownEventType       = errors.New("unknown event type")
 	ErrEventAlreadyRegistered = errors.New("event already registered")
+	ErrInvalidConfig          = errors.New("invalid config")
 )
