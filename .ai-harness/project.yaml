@@ -3,7 +3,7 @@
 workflows:
   default: feature
   enabled:   # the version new tickets are pinned to; existing tickets keep theirs
-    feature: 6
+    feature: 7
     bug: 1
 
 # Must pass, in this order, before an agent's change is pushed. They run in the checkout, inside
