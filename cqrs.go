@@ -82,13 +82,7 @@ func New[T eventsourcing.Aggregate](ctx context.Context, cfg Config[T]) (*Stack[
 		),
 	}
 
-	if rm := cfg.ReadModel; rm != nil {
-		deleted := rm.Deleted
-		if deleted == "" {
-			deleted = eventsourcing.EvtTypeNil
-		}
-		stack.ReadModel = readmodel.NewInMemoryReadModel[T](stream, cfg.AggregateFactory, rm.Created, deleted)
-	}
+	stack.ReadModel = newReadModel(stream, cfg)
 
 	// last step, once nothing can fail: a failed New leaves no publisher running
 	if cfg.Outbox && !cfg.ManualPublisher {
@@ -96,4 +90,20 @@ func New[T eventsourcing.Aggregate](ctx context.Context, cfg Config[T]) (*Stack[
 	}
 
 	return stack, nil
+}
+
+// newReadModel builds the in-memory read model that cfg.ReadModel asks for, fed from stream.
+// It returns nil when cfg.ReadModel is nil.
+func newReadModel[T eventsourcing.Aggregate](stream eventsourcing.EventStream[T], cfg Config[T]) *readmodel.InMemoryReadModel[T] {
+	rm := cfg.ReadModel
+	if rm == nil {
+		return nil
+	}
+
+	deleted := rm.Deleted
+	if deleted == "" {
+		deleted = eventsourcing.EvtTypeNil
+	}
+
+	return readmodel.NewInMemoryReadModel[T](stream, cfg.AggregateFactory, rm.Created, deleted)
 }

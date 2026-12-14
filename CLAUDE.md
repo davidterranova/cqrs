@@ -75,11 +75,14 @@ Conventions for this repository. Usage and examples: [README.md](README.md); dia
 
 - `make test-unit`: `go test ./... --cover -count=1 --tags=unit`; no Docker. Run by `.github/workflows/unit-test.yml`.
 - `make test`: starts Postgres, migrates, runs unit and integration tests in Docker, tears down.
-  Needs Docker; not run by CI. Override with `TEST_TAGS=unit` or `TEST_VERBOSE=-v`.
+  Needs Docker. Run by `integration-test.yml`, in `.gitea/workflows/` and `.github/workflows/`.
+  Override with `TEST_TAGS=unit` or `TEST_VERBOSE=-v`.
 - Lint: `golangci-lint run --timeout 3m` with `.golangci.yml` (v2 format; enables `cyclop`, `dupl`,
   `errorlint`, `funlen`, `gochecknoglobals`, `goconst`, `gocritic`, `gocyclo`, `gosec`). No Makefile
   target; run by `.github/workflows/lint.yml`. Format with `gofmt`.
-- `.gitea/workflows/` only holds the ai-harness sync and a JSON syntax check (`*.json`, `*.json.tpl`).
+- Gitea ignores `.github/workflows/` while `.gitea/workflows/` exists, so a job meant to run on Gitea
+  goes in `.gitea/workflows/`. It holds the ai-harness sync, a JSON syntax check (`*.json`, `*.json.tpl`)
+  and the integration tests.
 
 ## Docs
 
