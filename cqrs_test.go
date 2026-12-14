@@ -162,6 +162,55 @@ func TestNew(t *testing.T) {
 	assert.Equal(t, evtCounterRenamed, eventType)
 }
 
+func TestNewDefaultUserFactory(t *testing.T) {
+	repo := eventrepository.NewInMemoryEventRepository()
+	cfg := counterConfig(repo)
+	cfg.UserFactory = nil
+
+	stack, err := cqrs.New(context.Background(), cfg)
+	require.NoError(t, err)
+	require.NotNil(t, stack.UserFactory)
+
+	issuer := eventsourcing.NewUUIDUser(uuid.New())
+	id := uuid.New()
+	_, err = stack.CommandHandler.HandleCommand(context.Background(), createCounter{
+		CommandBase: eventsourcing.NewCommandBase[counter](id, counterType, issuer),
+	})
+	require.NoError(t, err)
+
+	events, err := stack.Store.Load(context.Background(), counterType, id)
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	assert.Equal(t, issuer.Id(), events[0].IssuedBy().Id())
+}
+
+func TestNewDefaultUserFactoryRejectsNonUUIDIssuer(t *testing.T) {
+	repo := eventrepository.NewInMemoryEventRepository()
+	cfg := counterConfig(repo)
+	cfg.UserFactory = nil
+
+	stack, err := cqrs.New(context.Background(), cfg)
+	require.NoError(t, err)
+
+	id := uuid.New()
+	eventId := uuid.New()
+	require.NoError(t, repo.Save(context.Background(), false, eventsourcing.EventInternal{
+		EventId:          eventId,
+		EventType:        evtCounterCreated,
+		EventIssuedBy:    "alice",
+		EventIssuedAt:    time.Now(),
+		AggregateType:    counterType,
+		AggregateId:      id,
+		AggregateVersion: 1,
+		EventData:        []byte("{}"),
+	}))
+
+	_, err = stack.Store.Load(context.Background(), counterType, id)
+
+	require.Error(t, err)
+	assert.ErrorContains(t, err, eventId.String())
+}
+
 func TestNewWithoutReadModel(t *testing.T) {
 	cfg := counterConfig(eventrepository.NewInMemoryEventRepository())
 	cfg.ReadModel = nil
@@ -235,7 +284,6 @@ func TestNewInvalidConfig(t *testing.T) {
 		wantField string
 	}{
 		{"no repository", func(c *cqrs.Config[counter]) { c.Repository = nil }, "Repository"},
-		{"no user factory", func(c *cqrs.Config[counter]) { c.UserFactory = nil }, "UserFactory"},
 		{"no aggregate factory", func(c *cqrs.Config[counter]) { c.AggregateFactory = nil }, "AggregateFactory"},
 		{"read model without outbox", func(c *cqrs.Config[counter]) { c.Outbox = false }, "ReadModel"},
 		{"read model without created event", func(c *cqrs.Config[counter]) { c.ReadModel.Created = "" }, "ReadModel.Created"},
