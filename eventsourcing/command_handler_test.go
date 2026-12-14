@@ -164,7 +164,7 @@ func newTestEnv() testEnv {
 
 func (e testEnv) handle(t *testing.T, id uuid.UUID, c testCmd) (*testAgg, error) {
 	t.Helper()
-	c.CommandBase = eventsourcing.NewCommandBase[testAgg](id, testAggType, e.issuer)
+	c.CommandBase = eventsourcing.NewCommandBase[testAgg](id, e.issuer)
 
 	return e.handler.HandleCommand(context.Background(), c)
 }
@@ -330,6 +330,66 @@ func TestCommandHandlerHandleCommandApplyFails(t *testing.T) {
 	assert.Empty(t, env.versions(t, id), "no event is stored when one fails to apply")
 }
 
+// testOtherTypeCmd reports an aggregate type other than the one of testAgg
+type testOtherTypeCmd struct{ testCmd }
+
+func (testOtherTypeCmd) AggregateType() eventsourcing.AggregateType { return "other" }
+
+func TestCommandHandlerHandleCommandAggregateTypeFromT(t *testing.T) {
+	tests := []struct {
+		name string
+		cmd  func(id uuid.UUID, issuer eventsourcing.User) eventsourcing.Command[testAgg]
+	}{
+		{
+			name: "command base built without the constructor",
+			cmd: func(id uuid.UUID, issuer eventsourcing.User) eventsourcing.Command[testAgg] {
+				base := eventsourcing.CommandBase[testAgg]{BCAggregateId: id, BCIssuedBy: issuer}
+
+				return testCmd{CommandBase: base, n: 1}
+			},
+		},
+		{
+			name: "custom command reporting another type",
+			cmd: func(id uuid.UUID, issuer eventsourcing.User) eventsourcing.Command[testAgg] {
+				return testOtherTypeCmd{testCmd{CommandBase: eventsourcing.NewCommandBase[testAgg](id, issuer), n: 1}}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := newTestEnv()
+			id := uuid.New()
+			_, err := env.handle(t, id, testCmd{n: 2, create: true})
+			require.NoError(t, err)
+
+			agg, err := env.handler.HandleCommand(context.Background(), tt.cmd(id, env.issuer))
+			require.NoError(t, err)
+
+			assert.Equal(t, 2, agg.AggregateVersion())
+			events := env.load(t, id)
+			require.Len(t, events, 3)
+			for _, evt := range events {
+				assert.Equal(t, testAggType, evt.AggregateType())
+			}
+		})
+	}
+}
+
+func TestCommandHandlerHandleCommandNilAggregate(t *testing.T) {
+	registry := newTestRegistry()
+	store := eventsourcing.NewEventStore[testAgg](eventrepository.NewInMemoryEventRepository(), registry, newTestUser, false)
+	handler := eventsourcing.NewCommandHandler[testAgg](
+		store, registry, func() *testAgg { return nil }, eventsourcing.CacheOption{Disabled: true},
+	)
+	cmd := testCmd{CommandBase: eventsourcing.NewCommandBase[testAgg](uuid.New(), newTestUser()), n: 1, create: true}
+
+	require.NotPanics(t, func() {
+		_, err := handler.HandleCommand(context.Background(), cmd)
+		require.ErrorIs(t, err, eventsourcing.ErrNilAggregate)
+	})
+}
+
 func TestCommandHandlerApplyCommand(t *testing.T) {
 	env := newTestEnv()
 	id := uuid.New()
@@ -342,7 +402,7 @@ func TestCommandHandlerApplyCommand(t *testing.T) {
 	internal, ok := env.handler.(eventsourcing.InternalCommandHandler[testAgg])
 	require.True(t, ok)
 	cmd := testCmd{
-		CommandBase: eventsourcing.NewCommandBase[testAgg](id, testAggType, env.issuer),
+		CommandBase: eventsourcing.NewCommandBase[testAgg](id, env.issuer),
 		n:           2,
 	}
 	events, err := internal.ApplyCommand(context.Background(), agg, cmd)
