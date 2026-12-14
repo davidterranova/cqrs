@@ -30,8 +30,12 @@ Conventions for this repository. Usage and examples: [README.md](README.md); dia
   - `pg/migrations/`: the former files, hard-coded to `eventstore`, frozen (never edit). Kept only because
     the `migrate` service of `docker-compose.yml` applies them; `make test` thus also covers the upgrade.
 - `admin/`: admin app: `usecase/` plus an HTTP adapter (`adapters/http`, OpenAPI in `openapi/`).
-- `examples/`: the README program (`examples/group`, `package main`). It may import any package of this
-  module; nothing imports it. Its unit test runs it with the in-memory repository.
+- `examples/`: the README programs (`package main`). They may import any package of this
+  module; nothing imports them.
+  - `examples/group`: the in-memory program of "Write model", "Read model" and "Wiring". Its unit test runs it.
+  - `examples/service`: the program of "Integrating into an existing service" (Postgres in a custom schema, two
+    aggregate types over one repository, two admin APIs under distinct prefixes). Its integration test runs it
+    against the Postgres of `docker-compose.yml`.
 - `xhttp/`: HTTP server, JSON, query and CORS helpers. `xlogs/`: logger setup. `xstrings/`: string helpers.
 - Imports go one way: `admin` -> `cqrs`/`eventsourcing`/`xhttp`;
   `cqrs` -> `eventsourcing`/`eventsourcing/eventstream`/`readmodel`; `readmodel` -> `eventsourcing`;
