@@ -30,6 +30,7 @@ func NewApp[T eventsourcing.Aggregate](
 	eventstore := eventsourcing.NewEventStore[T](eventRepository, registry, userFactory, CQRS)
 	commandHandler := eventsourcing.NewCommandHandler[T](
 		eventstore,
+		registry,
 		factory,
 		eventsourcing.CacheOption{Disabled: true, Size: 100, TTL: 30 * time.Second},
 	)

@@ -62,8 +62,8 @@ func (c cmdCreate) Apply(aggregate *Group) ([]eventsourcing.Event[Group], error)
 
 	return []eventsourcing.Event[Group]{
 		// the new group is created
-		NewEvtGroupCreated(c.AggregateId(), c.IssuedBy()),
+		&EvtGroupCreated{},
 		// the name is set
-		NewEvtGroupNameSet(c.AggregateId(), c.IssuedBy(), c.Name),
+		&EvtGroupNameSet{Name: c.Name},
 	}, nil
 }

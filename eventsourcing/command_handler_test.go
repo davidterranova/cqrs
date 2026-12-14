@@ -16,10 +16,12 @@ import (
 )
 
 const (
-	testAggType      eventsourcing.AggregateType = "test"
-	testEvtCreated   eventsourcing.EventType     = "test.created"
-	testEvtValueSet  eventsourcing.EventType     = "test.value-set"
-	errMsgApplyFails                             = "apply fails"
+	testAggType        eventsourcing.AggregateType = "test"
+	testEvtCreated     eventsourcing.EventType     = "test.created"
+	testEvtValueSet    eventsourcing.EventType     = "test.value-set"
+	testEvtValueSetDup eventsourcing.EventType     = "test.value-set-dup"
+	testEvtNilBase     eventsourcing.EventType     = "test.nil-base"
+	errMsgApplyFails                               = "apply fails"
 )
 
 type testAgg struct {
@@ -46,7 +48,7 @@ func (u *testUser) FromString(s string) (err error) {
 }
 
 type testEvtCreatedEvent struct {
-	*eventsourcing.EventBase[testAgg]
+	eventsourcing.EventBase[testAgg]
 }
 
 func (e testEvtCreatedEvent) Apply(a *testAgg) error {
@@ -56,7 +58,7 @@ func (e testEvtCreatedEvent) Apply(a *testAgg) error {
 }
 
 type testEvtValueSetEvent struct {
-	*eventsourcing.EventBase[testAgg]
+	eventsourcing.EventBase[testAgg]
 	Value int
 	Fail  bool `json:"-"`
 }
@@ -71,33 +73,58 @@ func (e testEvtValueSetEvent) Apply(a *testAgg) error {
 	return nil
 }
 
+// testEvtUnregisteredEvent is never registered
+type testEvtUnregisteredEvent struct {
+	eventsourcing.EventBase[testAgg]
+}
+
+func (e testEvtUnregisteredEvent) Apply(a *testAgg) error {
+	a.Process(e)
+
+	return nil
+}
+
+// testEvtNilBaseEvent embeds a pointer that is left nil
+type testEvtNilBaseEvent struct {
+	*eventsourcing.EventBase[testAgg]
+}
+
+func (e testEvtNilBaseEvent) Apply(*testAgg) error { return nil }
+
 // testCmd emits n events: the first one is a creation event if create is set,
-// the others set a value. Every event gets the version the command sets on it.
+// the others set a value. The events are built from their payload only,
+// unless preset is given: every event then starts with that base.
 type testCmd struct {
 	eventsourcing.CommandBase[testAgg]
-	n       int
-	create  bool
-	version int
+	n      int
+	create bool
+	preset *eventsourcing.EventBase[testAgg]
+	// extra is emitted after the n events
+	extra eventsourcing.Event[testAgg]
 	// failAt is the 1-based index of the event whose Apply fails, 0 for none
 	failAt int
 }
 
+func (c testCmd) base() eventsourcing.EventBase[testAgg] {
+	if c.preset == nil {
+		return eventsourcing.EventBase[testAgg]{}
+	}
+
+	return *c.preset
+}
+
 func (c testCmd) Apply(*testAgg) ([]eventsourcing.Event[testAgg], error) {
-	events := make([]eventsourcing.Event[testAgg], 0, c.n)
+	events := make([]eventsourcing.Event[testAgg], 0, c.n+1)
 	for i := 1; i <= c.n; i++ {
-		evtType := testEvtValueSet
 		if c.create && i == 1 {
-			evtType = testEvtCreated
-		}
-		base := eventsourcing.NewEventBaseFromRepository[testAgg](
-			uuid.New(), evtType, c.IssuedBy(), time.Now().UTC(), testAggType, c.AggregateId(), c.version,
-		)
-		if evtType == testEvtCreated {
-			events = append(events, &testEvtCreatedEvent{EventBase: base})
+			events = append(events, &testEvtCreatedEvent{EventBase: c.base()})
 
 			continue
 		}
-		events = append(events, &testEvtValueSetEvent{EventBase: base, Value: i, Fail: i == c.failAt})
+		events = append(events, &testEvtValueSetEvent{EventBase: c.base(), Value: i, Fail: i == c.failAt})
+	}
+	if c.extra != nil {
+		events = append(events, c.extra)
 	}
 
 	return events, nil
@@ -109,23 +136,33 @@ type testEnv struct {
 	issuer  eventsourcing.User
 }
 
-func newTestEnv() testEnv {
+func newTestRegistry() eventsourcing.EventRegistry[testAgg] {
 	registry := eventsourcing.NewEventRegistry[testAgg]()
 	registry.Register(testEvtCreated, func() eventsourcing.Event[testAgg] {
-		return &testEvtCreatedEvent{EventBase: &eventsourcing.EventBase[testAgg]{}}
+		return &testEvtCreatedEvent{}
 	})
 	registry.Register(testEvtValueSet, func() eventsourcing.Event[testAgg] {
-		return &testEvtValueSetEvent{EventBase: &eventsourcing.EventBase[testAgg]{}}
+		return &testEvtValueSetEvent{}
 	})
+	registry.Register(testEvtNilBase, func() eventsourcing.Event[testAgg] {
+		return &testEvtNilBaseEvent{EventBase: &eventsourcing.EventBase[testAgg]{}}
+	})
+
+	return registry
+}
+
+func newTestEnvWith(registry eventsourcing.EventRegistry[testAgg], cache eventsourcing.CacheOption) testEnv {
 	store := eventsourcing.NewEventStore[testAgg](eventrepository.NewInMemoryEventRepository(), registry, newTestUser, false)
 
 	return testEnv{
-		store: store,
-		handler: eventsourcing.NewCommandHandler[testAgg](
-			store, newTestAgg, eventsourcing.CacheOption{Disabled: true},
-		),
-		issuer: newTestUser(),
+		store:   store,
+		handler: eventsourcing.NewCommandHandler[testAgg](store, registry, newTestAgg, cache),
+		issuer:  newTestUser(),
 	}
+}
+
+func newTestEnv() testEnv {
+	return newTestEnvWith(newTestRegistry(), eventsourcing.CacheOption{Disabled: true})
 }
 
 func (e testEnv) handle(t *testing.T, id uuid.UUID, c testCmd) (*testAgg, error) {
@@ -135,10 +172,17 @@ func (e testEnv) handle(t *testing.T, id uuid.UUID, c testCmd) (*testAgg, error)
 	return e.handler.HandleCommand(context.Background(), c)
 }
 
-func (e testEnv) versions(t *testing.T, id uuid.UUID) []int {
+func (e testEnv) load(t *testing.T, id uuid.UUID) []eventsourcing.Event[testAgg] {
 	t.Helper()
 	events, err := e.store.Load(context.Background(), testAggType, id)
 	require.NoError(t, err)
+
+	return events
+}
+
+func (e testEnv) versions(t *testing.T, id uuid.UUID) []int {
+	t.Helper()
+	events := e.load(t, id)
 
 	versions := make([]int, 0, len(events))
 	for _, evt := range events {
@@ -149,6 +193,9 @@ func (e testEnv) versions(t *testing.T, id uuid.UUID) []int {
 }
 
 func TestCommandHandlerHandleCommandVersions(t *testing.T) {
+	otherBase := eventsourcing.NewEventBaseFromRepository[testAgg](
+		uuid.New(), "other.type", newTestUser(), time.Unix(0, 0), "other", uuid.New(), 42,
+	)
 	tests := []struct {
 		name string
 		// seed is the number of events stored before the command, the first one creates the aggregate
@@ -160,8 +207,8 @@ func TestCommandHandlerHandleCommandVersions(t *testing.T) {
 		{name: "new aggregate, three events", cmd: testCmd{n: 3, create: true}, wantVersions: []int{0, 1, 2}, wantVersion: 2},
 		{name: "aggregate at version 3, two events", seed: 4, cmd: testCmd{n: 2}, wantVersions: []int{0, 1, 2, 3, 4, 5}, wantVersion: 5},
 		{name: "aggregate at version 0, one event", seed: 1, cmd: testCmd{n: 1}, wantVersions: []int{0, 1}, wantVersion: 1},
-		{name: "version set by the command is replaced", cmd: testCmd{n: 1, create: true, version: 42}, wantVersions: []int{0}, wantVersion: 0},
-		{name: "versions set by the command are replaced on an existing aggregate", seed: 2, cmd: testCmd{n: 2, version: 42}, wantVersions: []int{0, 1, 2, 3}, wantVersion: 3},
+		{name: "version set by the command is replaced", cmd: testCmd{n: 1, create: true, preset: otherBase}, wantVersions: []int{0}, wantVersion: 0},
+		{name: "versions set by the command are replaced on an existing aggregate", seed: 2, cmd: testCmd{n: 2, preset: otherBase}, wantVersions: []int{0, 1, 2, 3}, wantVersion: 3},
 		{name: "no events", seed: 2, cmd: testCmd{n: 0}, wantVersions: []int{0, 1}, wantVersion: 1},
 		{name: "no events on a new aggregate", cmd: testCmd{n: 0}, wantVersions: []int{}, wantVersion: 0},
 	}
@@ -180,6 +227,107 @@ func TestCommandHandlerHandleCommandVersions(t *testing.T) {
 
 			assert.Equal(t, tt.wantVersion, agg.AggregateVersion())
 			assert.Equal(t, tt.wantVersions, env.versions(t, id))
+		})
+	}
+}
+
+func TestCommandHandlerHandleCommandEventBase(t *testing.T) {
+	// a base the command sets itself: the handler's values replace it
+	otherBase := eventsourcing.NewEventBaseFromRepository[testAgg](
+		uuid.New(), "other.type", newTestUser(), time.Unix(0, 0), "other", uuid.New(), 42,
+	)
+	tests := []struct {
+		name   string
+		preset *eventsourcing.EventBase[testAgg]
+	}{
+		{name: "events built from their payload only"},
+		{name: "values set by the command are overwritten", preset: otherBase},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := newTestEnv()
+			id := uuid.New()
+			start := time.Now().UTC()
+
+			_, err := env.handle(t, id, testCmd{n: 3, create: true, preset: tt.preset})
+			require.NoError(t, err)
+
+			events := env.load(t, id)
+			require.Len(t, events, 3)
+			wantTypes := []eventsourcing.EventType{testEvtCreated, testEvtValueSet, testEvtValueSet}
+			ids := map[uuid.UUID]struct{}{}
+			for i, evt := range events {
+				assert.Equal(t, wantTypes[i], evt.EventType())
+				assert.Equal(t, id, evt.AggregateId())
+				assert.Equal(t, env.issuer.String(), evt.IssuedBy().String())
+				assert.Equal(t, testAggType, evt.AggregateType())
+				assert.NotEqual(t, uuid.Nil, evt.Id())
+				assert.Equal(t, time.UTC, evt.IssuedAt().Location())
+				assert.False(t, evt.IssuedAt().Before(start))
+				ids[evt.Id()] = struct{}{}
+			}
+			assert.Len(t, ids, 3, "event ids are distinct")
+		})
+	}
+}
+
+func TestCommandHandlerHandleCommandInvalidEvents(t *testing.T) {
+	dupRegistry := newTestRegistry()
+	dupRegistry.Register(testEvtValueSetDup, func() eventsourcing.Event[testAgg] {
+		return &testEvtValueSetEvent{}
+	})
+
+	tests := []struct {
+		name     string
+		registry eventsourcing.EventRegistry[testAgg]
+		cmd      testCmd
+		wantErr  error
+		wantMsg  []string
+	}{
+		{
+			name: "unregistered event", registry: newTestRegistry(),
+			cmd:     testCmd{n: 1, create: true, extra: &testEvtUnregisteredEvent{}},
+			wantErr: eventsourcing.ErrUnknownEventType,
+		},
+		{
+			name: "event returned by value", registry: newTestRegistry(),
+			cmd:     testCmd{n: 1, create: true, extra: testEvtUnregisteredEvent{}},
+			wantErr: eventsourcing.ErrUnknownEventType,
+		},
+		{
+			name: "go type registered under two event types", registry: dupRegistry,
+			cmd:     testCmd{n: 2, create: true},
+			wantErr: eventsourcing.ErrEventAlreadyRegistered,
+			wantMsg: []string{string(testEvtValueSet), string(testEvtValueSetDup)},
+		},
+		{
+			name: "nil event base", registry: newTestRegistry(),
+			cmd: testCmd{n: 1, create: true, extra: &testEvtNilBaseEvent{}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// the cache is on: a failed command leaves it unchanged
+			env := newTestEnvWith(tt.registry, eventsourcing.CacheOption{})
+			id := uuid.New()
+
+			_, err := env.handle(t, id, tt.cmd)
+
+			require.Error(t, err)
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+			}
+			for _, msg := range tt.wantMsg {
+				assert.Contains(t, err.Error(), msg)
+			}
+			assert.Empty(t, env.load(t, id), "no event is stored")
+
+			// the aggregate is still new
+			agg, err := env.handle(t, id, testCmd{n: 1, create: true})
+			require.NoError(t, err)
+			assert.Equal(t, 0, agg.AggregateVersion())
 		})
 	}
 }
@@ -208,7 +356,6 @@ func TestCommandHandlerApplyCommand(t *testing.T) {
 	cmd := testCmd{
 		CommandBase: eventsourcing.NewCommandBase[testAgg](id, testAggType, env.issuer),
 		n:           2,
-		version:     42,
 	}
 	events, err := internal.ApplyCommand(context.Background(), agg, cmd)
 	require.NoError(t, err)
@@ -219,15 +366,9 @@ func TestCommandHandlerApplyCommand(t *testing.T) {
 }
 
 func TestCommandHandlerHydrateAggregateStoredEvents(t *testing.T) {
-	// rows as written by the release before the handler numbered events
+	// rows as written by the release before the handler set the event base
 	repo := eventrepository.NewInMemoryEventRepository()
-	registry := eventsourcing.NewEventRegistry[testAgg]()
-	registry.Register(testEvtCreated, func() eventsourcing.Event[testAgg] {
-		return &testEvtCreatedEvent{EventBase: &eventsourcing.EventBase[testAgg]{}}
-	})
-	registry.Register(testEvtValueSet, func() eventsourcing.Event[testAgg] {
-		return &testEvtValueSetEvent{EventBase: &eventsourcing.EventBase[testAgg]{}}
-	})
+	registry := newTestRegistry()
 	issuer := newTestUser()
 	id := uuid.New()
 	now := time.Now().UTC()
@@ -242,7 +383,7 @@ func TestCommandHandlerHydrateAggregateStoredEvents(t *testing.T) {
 		},
 	))
 	store := eventsourcing.NewEventStore[testAgg](repo, registry, newTestUser, false)
-	handler := eventsourcing.NewCommandHandler[testAgg](store, newTestAgg, eventsourcing.CacheOption{Disabled: true})
+	handler := eventsourcing.NewCommandHandler[testAgg](store, registry, newTestAgg, eventsourcing.CacheOption{Disabled: true})
 
 	agg, err := handler.HydrateAggregate(context.Background(), testAggType, id)
 	require.NoError(t, err)
@@ -250,4 +391,22 @@ func TestCommandHandlerHydrateAggregateStoredEvents(t *testing.T) {
 	assert.Equal(t, id, agg.AggregateId())
 	assert.Equal(t, 1, agg.AggregateVersion())
 	assert.Equal(t, 7, agg.value)
+}
+
+func TestCommandHandlerHydrateAggregateUnknownStoredEvent(t *testing.T) {
+	repo := eventrepository.NewInMemoryEventRepository()
+	id := uuid.New()
+	require.NoError(t, repo.Save(context.Background(), false,
+		eventsourcing.EventInternal{
+			EventId: uuid.New(), EventIssuedAt: time.Now().UTC(), EventIssuedBy: uuid.NewString(), EventType: "test.unknown",
+			EventData: []byte(`{}`), AggregateType: testAggType, AggregateId: id,
+		},
+	))
+	registry := newTestRegistry()
+	store := eventsourcing.NewEventStore[testAgg](repo, registry, newTestUser, false)
+	handler := eventsourcing.NewCommandHandler[testAgg](store, registry, newTestAgg, eventsourcing.CacheOption{Disabled: true})
+
+	_, err := handler.HydrateAggregate(context.Background(), testAggType, id)
+
+	require.ErrorIs(t, err, eventsourcing.ErrUnknownEventType)
 }

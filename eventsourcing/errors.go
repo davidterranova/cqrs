@@ -7,4 +7,5 @@ var (
 	ErrAggregateNotFound      = errors.New("aggregate not found")
 	ErrInvalidAggregateType   = errors.New("invalid aggregate type")
 	ErrUnknownEventType       = errors.New("unknown event type")
+	ErrEventAlreadyRegistered = errors.New("event already registered")
 )

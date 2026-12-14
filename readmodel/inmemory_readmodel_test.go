@@ -5,6 +5,7 @@ package readmodel
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/davidterranova/cqrs/eventsourcing"
 	"github.com/google/uuid"
@@ -140,11 +141,14 @@ type evtTestAggregateCreated struct {
 
 func newEvtTestAggregateCreated(aggregateId uuid.UUID, issuedBy eventsourcing.User) *evtTestAggregateCreated {
 	return &evtTestAggregateCreated{
-		EventBase: eventsourcing.NewEventBase[testAggregate](
-			testAggregateAggregateType,
+		EventBase: eventsourcing.NewEventBaseFromRepository[testAggregate](
+			uuid.New(),
 			evtTypeTestAggregateCreated,
-			aggregateId,
 			issuedBy,
+			time.Now().UTC(),
+			testAggregateAggregateType,
+			aggregateId,
+			0,
 		),
 	}
 }
@@ -162,11 +166,14 @@ type evtTestAggregateValueSet struct {
 
 func newEvtTestAggregateValueSet(aggregateId uuid.UUID, issuedBy eventsourcing.User, value int) *evtTestAggregateValueSet {
 	return &evtTestAggregateValueSet{
-		EventBase: eventsourcing.NewEventBase[testAggregate](
-			testAggregateAggregateType,
+		EventBase: eventsourcing.NewEventBaseFromRepository[testAggregate](
+			uuid.New(),
 			evtTypeTestAggregateValueSet,
-			aggregateId,
 			issuedBy,
+			time.Now().UTC(),
+			testAggregateAggregateType,
+			aggregateId,
+			0,
 		),
 		value: value,
 	}

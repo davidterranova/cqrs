@@ -17,9 +17,6 @@ type Event[T Aggregate] interface {
 	IssuedAt() time.Time
 	IssuedBy() User
 	Apply(*T) error
-
-	// SetBase(EventBase[T]) is used internally by eventsourcing package
-	SetBase(EventBase[T])
 	AggregateVersion() int
 }
 
