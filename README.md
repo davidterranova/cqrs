@@ -52,8 +52,11 @@ applying the events: a new event id, the issue time (UTC), the aggregate type of
 the aggregate id and the issuer of the command, and the event type of the registration of the event's Go type.
 A command therefore returns events built from their payload only: embed `eventsourcing.EventBase[T]` by value,
 return pointers (`&EvtGroupNameSet{Name: name}`), and register the Go type under one event type.
-A command that returns an unregistered event fails with `ErrUnknownEventType`, and a Go type registered
-under two event types fails with `ErrEventAlreadyRegistered`.
+An event is registered in one call, `registry.Register(eventType, &EvtX{})`, that names the event type
+and a sample of the event's Go type (a pointer, no factory). `Register` returns an error wrapping
+`ErrEventAlreadyRegistered` when the event type or the Go type is already registered, and one wrapping
+`ErrInvalidConfig` when the sample is not a pointer to a struct that embeds `EventBase` by value.
+A command that returns an unregistered event fails with `ErrUnknownEventType`.
 
 ```go
 const (
@@ -63,13 +66,11 @@ const (
 
 // RegisterEvents registers events so they can be hydrated from the event store
 // and so the command handler finds the event type of the events a command returns
-func RegisterEvents(registry eventsourcing.EventRegistry[Group]) {
-	registry.Register(EvtTypeGroupCreated, func() eventsourcing.Event[Group] {
-		return &EvtGroupCreated{}
-	})
-	registry.Register(EvtTypeGroupNameSet, func() eventsourcing.Event[Group] {
-		return &EvtGroupNameSet{}
-	})
+func RegisterEvents(registry eventsourcing.EventRegistry[Group]) error {
+	return errors.Join(
+		registry.Register(EvtTypeGroupCreated, &EvtGroupCreated{}),
+		registry.Register(EvtTypeGroupNameSet, &EvtGroupNameSet{}),
+	)
 }
 
 // EvtGroupCreated is emitted when a group is created
@@ -310,7 +311,9 @@ func run(ctx context.Context, name string) (*Group, error) {
 	// write model: events are stored in memory, with an outbox to publish them
 	repository := eventrepository.NewInMemoryEventRepository()
 	registry := eventsourcing.NewEventRegistry[Group]()
-	RegisterEvents(registry)
+	if err := RegisterEvents(registry); err != nil {
+		return nil, fmt.Errorf("failed to register events: %w", err)
+	}
 	store := eventsourcing.NewEventStore[Group](repository, registry, newUser, true)
 	commandHandler := eventsourcing.NewCommandHandler[Group](store, registry, NewGroup, eventsourcing.CacheOption{})
 

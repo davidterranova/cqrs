@@ -83,12 +83,8 @@ func (c createAndIncrement) Apply(*counter) ([]eventsourcing.Event[counter], err
 func TestAppLoadAggregate(t *testing.T) {
 	repo := eventrepository.NewInMemoryEventRepository()
 	registry := eventsourcing.NewEventRegistry[counter]()
-	registry.Register(evtCreated, func() eventsourcing.Event[counter] {
-		return &created{}
-	})
-	registry.Register(evtIncrBy, func() eventsourcing.Event[counter] {
-		return &incremented{}
-	})
+	require.NoError(t, registry.Register(evtCreated, &created{}))
+	require.NoError(t, registry.Register(evtIncrBy, &incremented{}))
 	store := eventsourcing.NewEventStore[counter](repo, registry, newUser, true)
 	handler := eventsourcing.NewCommandHandler[counter](store, registry, newCounter, eventsourcing.CacheOption{Disabled: true})
 

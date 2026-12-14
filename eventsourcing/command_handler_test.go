@@ -16,12 +16,10 @@ import (
 )
 
 const (
-	testAggType        eventsourcing.AggregateType = "test"
-	testEvtCreated     eventsourcing.EventType     = "test.created"
-	testEvtValueSet    eventsourcing.EventType     = "test.value-set"
-	testEvtValueSetDup eventsourcing.EventType     = "test.value-set-dup"
-	testEvtNilBase     eventsourcing.EventType     = "test.nil-base"
-	errMsgApplyFails                               = "apply fails"
+	testAggType      eventsourcing.AggregateType = "test"
+	testEvtCreated   eventsourcing.EventType     = "test.created"
+	testEvtValueSet  eventsourcing.EventType     = "test.value-set"
+	errMsgApplyFails                             = "apply fails"
 )
 
 type testAgg struct {
@@ -138,17 +136,16 @@ type testEnv struct {
 
 func newTestRegistry() eventsourcing.EventRegistry[testAgg] {
 	registry := eventsourcing.NewEventRegistry[testAgg]()
-	registry.Register(testEvtCreated, func() eventsourcing.Event[testAgg] {
-		return &testEvtCreatedEvent{}
-	})
-	registry.Register(testEvtValueSet, func() eventsourcing.Event[testAgg] {
-		return &testEvtValueSetEvent{}
-	})
-	registry.Register(testEvtNilBase, func() eventsourcing.Event[testAgg] {
-		return &testEvtNilBaseEvent{EventBase: &eventsourcing.EventBase[testAgg]{}}
-	})
+	must(registry.Register(testEvtCreated, &testEvtCreatedEvent{}))
+	must(registry.Register(testEvtValueSet, &testEvtValueSetEvent{}))
 
 	return registry
+}
+
+func must(err error) {
+	if err != nil {
+		panic(err)
+	}
 }
 
 func newTestEnvWith(registry eventsourcing.EventRegistry[testAgg], cache eventsourcing.CacheOption) testEnv {
@@ -273,11 +270,6 @@ func TestCommandHandlerHandleCommandEventBase(t *testing.T) {
 }
 
 func TestCommandHandlerHandleCommandInvalidEvents(t *testing.T) {
-	dupRegistry := newTestRegistry()
-	dupRegistry.Register(testEvtValueSetDup, func() eventsourcing.Event[testAgg] {
-		return &testEvtValueSetEvent{}
-	})
-
 	tests := []struct {
 		name     string
 		registry eventsourcing.EventRegistry[testAgg]
@@ -296,14 +288,10 @@ func TestCommandHandlerHandleCommandInvalidEvents(t *testing.T) {
 			wantErr: eventsourcing.ErrUnknownEventType,
 		},
 		{
-			name: "go type registered under two event types", registry: dupRegistry,
-			cmd:     testCmd{n: 2, create: true},
-			wantErr: eventsourcing.ErrEventAlreadyRegistered,
-			wantMsg: []string{string(testEvtValueSet), string(testEvtValueSetDup)},
-		},
-		{
+			// such an event cannot be registered, so it is unknown to the handler
 			name: "nil event base", registry: newTestRegistry(),
-			cmd: testCmd{n: 1, create: true, extra: &testEvtNilBaseEvent{}},
+			cmd:     testCmd{n: 1, create: true, extra: &testEvtNilBaseEvent{}},
+			wantErr: eventsourcing.ErrUnknownEventType,
 		},
 	}
 

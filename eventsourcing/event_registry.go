@@ -2,70 +2,96 @@ package eventsourcing
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
-	"sort"
-	"strings"
 )
 
 type EventRegistry[T Aggregate] interface {
-	Register(eventType EventType, factory func() Event[T])
+	// Register registers an event type with the Go type of the sample event.
+	// The sample must be a non-nil pointer to a struct that embeds EventBase[T] by value, for example
+	// &EvtGroupCreated{}. Only its type is used.
+	// It returns an error wrapping ErrEventAlreadyRegistered when the event type or the Go type
+	// is already registered (the first registration stays), and one wrapping ErrInvalidConfig
+	// when the sample is not usable.
+	Register(eventType EventType, sample Event[T]) error
 	Hydrate(base EventBase[T], data []byte) (Event[T], error)
 
 	// EventTypeOf returns the event type under which the Go type of the event is registered
 	EventTypeOf(event Event[T]) (EventType, error)
 }
 
-type registration[T Aggregate] struct {
-	factory func() Event[T]
-	goType  reflect.Type
-}
-
 type eventRegistry[T Aggregate] struct {
-	registry map[EventType]registration[T]
+	goTypes    map[EventType]reflect.Type
+	eventTypes map[reflect.Type]EventType
 }
 
 func NewEventRegistry[T Aggregate]() *eventRegistry[T] {
 	return &eventRegistry[T]{
-		registry: make(map[EventType]registration[T]),
+		goTypes:    make(map[EventType]reflect.Type),
+		eventTypes: make(map[reflect.Type]EventType),
 	}
 }
 
-// Register registers the factory of an event type.
-// The Go type of the events returned by the factory identifies the event type of emitted events.
-func (r *eventRegistry[T]) Register(eventType EventType, factory func() Event[T]) {
-	r.registry[eventType] = registration[T]{factory: factory, goType: reflect.TypeOf(factory())}
+func (r *eventRegistry[T]) Register(eventType EventType, sample Event[T]) error {
+	goType, err := sampleType(sample)
+	if err != nil {
+		return fmt.Errorf("%w: event type %s: %w", ErrInvalidConfig, eventType, err)
+	}
+
+	if _, ok := r.goTypes[eventType]; ok {
+		return fmt.Errorf("%w: event type %s", ErrEventAlreadyRegistered, eventType)
+	}
+	if other, ok := r.eventTypes[goType]; ok {
+		return fmt.Errorf("%w: %s is already registered under event type %s", ErrEventAlreadyRegistered, goType, other)
+	}
+
+	r.goTypes[eventType] = goType
+	r.eventTypes[goType] = eventType
+
+	return nil
+}
+
+// sampleType returns the Go type of a sample event, after checking that the registry can build and fill events of that type.
+func sampleType[T Aggregate](sample Event[T]) (reflect.Type, error) {
+	if sample == nil {
+		return nil, errors.New("sample event is nil")
+	}
+
+	goType := reflect.TypeOf(sample)
+	if goType.Kind() != reflect.Pointer || goType.Elem().Kind() != reflect.Struct {
+		return nil, fmt.Errorf("sample event %s must be a pointer to a struct", goType)
+	}
+
+	setter, ok := reflect.New(goType.Elem()).Interface().(baseSetter[T])
+	if !ok || !setter.setBase(EventBase[T]{}) {
+		return nil, fmt.Errorf("sample event %s must embed EventBase by value", goType)
+	}
+
+	return goType, nil
 }
 
 func (r eventRegistry[T]) EventTypeOf(event Event[T]) (EventType, error) {
-	goType := reflect.TypeOf(event)
-
-	var matches []string
-	for eventType, reg := range r.registry {
-		if reg.goType == goType {
-			matches = append(matches, string(eventType))
-		}
-	}
-
-	switch len(matches) {
-	case 0:
+	eventType, ok := r.eventTypes[reflect.TypeOf(event)]
+	if !ok {
 		return "", fmt.Errorf("%w: no event type registered for %T", ErrUnknownEventType, event)
-	case 1:
-		return EventType(matches[0]), nil
-	default:
-		sort.Strings(matches)
-
-		return "", fmt.Errorf("%w: %T is registered under event types %s", ErrEventAlreadyRegistered, event, strings.Join(matches, ", "))
 	}
+
+	return eventType, nil
 }
 
 func (r eventRegistry[T]) create(eventType EventType) (Event[T], error) {
-	reg, ok := r.registry[eventType]
+	goType, ok := r.goTypes[eventType]
 	if !ok {
 		return nil, fmt.Errorf("%w: event type %s not registered", ErrUnknownEventType, eventType)
 	}
 
-	return reg.factory(), nil
+	event, ok := reflect.New(goType.Elem()).Interface().(Event[T])
+	if !ok {
+		return nil, fmt.Errorf("event type %s: %s does not implement Event", eventType, goType)
+	}
+
+	return event, nil
 }
 
 func (r eventRegistry[T]) Hydrate(base EventBase[T], data []byte) (Event[T], error) {

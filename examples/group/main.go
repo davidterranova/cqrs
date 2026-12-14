@@ -32,7 +32,9 @@ func run(ctx context.Context, name string) (*Group, error) {
 	// write model: events are stored in memory, with an outbox to publish them
 	repository := eventrepository.NewInMemoryEventRepository()
 	registry := eventsourcing.NewEventRegistry[Group]()
-	RegisterEvents(registry)
+	if err := RegisterEvents(registry); err != nil {
+		return nil, fmt.Errorf("failed to register events: %w", err)
+	}
 	store := eventsourcing.NewEventStore[Group](repository, registry, newUser, true)
 	commandHandler := eventsourcing.NewCommandHandler[Group](store, registry, NewGroup, eventsourcing.CacheOption{})
 
