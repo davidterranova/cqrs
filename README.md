@@ -147,9 +147,8 @@ func (h CreateHandler) Create(ctx context.Context, issuer eventsourcing.User, na
 		ctx,
 		cmdCreate{
 			CommandBase: eventsourcing.NewCommandBase[Group](
-				uuid.New(),         // new aggregate id
-				GroupAggregateType, // aggregate type
-				issuer,             // tracking who did create that group
+				uuid.New(), // new aggregate id
+				issuer,     // tracking who did create that group
 			),
 			Name: name,
 		},

@@ -123,7 +123,7 @@ func handleCreateCounter(t *testing.T, stack *cqrs.Stack[counter]) uuid.UUID {
 
 	id := uuid.New()
 	_, err := stack.CommandHandler.HandleCommand(context.Background(), createCounter{
-		CommandBase: eventsourcing.NewCommandBase[counter](id, counterType, newUser()),
+		CommandBase: eventsourcing.NewCommandBase[counter](id, newUser()),
 	})
 	require.NoError(t, err)
 
@@ -267,7 +267,7 @@ func TestNewPublisherReadsItsAggregateTypeOnly(t *testing.T) {
 
 	handleCreateCounter(t, counters)
 	_, err = gadgets.CommandHandler.HandleCommand(ctx, createGadget{
-		CommandBase: eventsourcing.NewCommandBase[gadget](uuid.New(), gadgetType, newUser()),
+		CommandBase: eventsourcing.NewCommandBase[gadget](uuid.New(), newUser()),
 	})
 	require.NoError(t, err)
 

@@ -98,7 +98,7 @@ func TestAppLoadAggregate(t *testing.T) {
 
 	id := uuid.New()
 	_, err = stack.CommandHandler.HandleCommand(context.Background(), createAndIncrement{
-		CommandBase: eventsourcing.NewCommandBase[counter](id, aggType, newUser()),
+		CommandBase: eventsourcing.NewCommandBase[counter](id, newUser()),
 	})
 	require.NoError(t, err)
 
