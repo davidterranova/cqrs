@@ -1,0 +1,299 @@
+//go:build unit
+
+package cqrs_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/davidterranova/cqrs"
+	"github.com/davidterranova/cqrs/eventsourcing"
+	"github.com/davidterranova/cqrs/eventsourcing/eventrepository"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	counterType eventsourcing.AggregateType = "counter"
+	gadgetType  eventsourcing.AggregateType = "gadget"
+
+	evtCounterCreated eventsourcing.EventType = "counter.created"
+	evtCounterRenamed eventsourcing.EventType = "counter.renamed"
+	evtGadgetCreated  eventsourcing.EventType = "gadget.created"
+)
+
+type counter struct {
+	*eventsourcing.AggregateBase[counter]
+}
+
+func newCounter() *counter {
+	return &counter{AggregateBase: eventsourcing.NewAggregateBase[counter](uuid.Nil, 0)}
+}
+
+func (counter) AggregateType() eventsourcing.AggregateType { return counterType }
+
+type counterCreated struct {
+	eventsourcing.EventBase[counter]
+}
+
+func (e counterCreated) Apply(c *counter) error {
+	c.Init(e)
+
+	return nil
+}
+
+type counterRenamed struct {
+	eventsourcing.EventBase[counter]
+}
+
+func (e counterRenamed) Apply(c *counter) error {
+	c.Process(e)
+
+	return nil
+}
+
+type createCounter struct {
+	eventsourcing.CommandBase[counter]
+}
+
+func (createCounter) Apply(*counter) ([]eventsourcing.Event[counter], error) {
+	return []eventsourcing.Event[counter]{&counterCreated{}}, nil
+}
+
+type gadget struct {
+	*eventsourcing.AggregateBase[gadget]
+}
+
+func newGadget() *gadget {
+	return &gadget{AggregateBase: eventsourcing.NewAggregateBase[gadget](uuid.Nil, 0)}
+}
+
+func (gadget) AggregateType() eventsourcing.AggregateType { return gadgetType }
+
+type gadgetCreated struct {
+	eventsourcing.EventBase[gadget]
+}
+
+func (e gadgetCreated) Apply(g *gadget) error {
+	g.Init(e)
+
+	return nil
+}
+
+type createGadget struct {
+	eventsourcing.CommandBase[gadget]
+}
+
+func (createGadget) Apply(*gadget) ([]eventsourcing.Event[gadget], error) {
+	return []eventsourcing.Event[gadget]{&gadgetCreated{}}, nil
+}
+
+type user struct{ id uuid.UUID }
+
+func newUser() eventsourcing.User { return &user{id: uuid.New()} }
+
+func (u *user) Id() uuid.UUID  { return u.id }
+func (u *user) String() string { return u.id.String() }
+func (u *user) FromString(s string) (err error) {
+	u.id, err = uuid.Parse(s)
+
+	return err
+}
+
+func counterConfig(repo eventsourcing.EventRepository) cqrs.Config[counter] {
+	return cqrs.Config[counter]{
+		Repository:       repo,
+		UserFactory:      newUser,
+		AggregateFactory: newCounter,
+		Events: []cqrs.EventRegistration[counter]{
+			{Type: evtCounterCreated, Sample: &counterCreated{}},
+			{Type: evtCounterRenamed, Sample: &counterRenamed{}},
+		},
+		Outbox:             true,
+		PublisherBatchSize: 10,
+		PublisherBackoff:   true,
+		ReadModel:          &cqrs.ReadModelConfig{Created: evtCounterCreated},
+	}
+}
+
+func handleCreateCounter(t *testing.T, stack *cqrs.Stack[counter]) uuid.UUID {
+	t.Helper()
+
+	id := uuid.New()
+	_, err := stack.CommandHandler.HandleCommand(context.Background(), createCounter{
+		CommandBase: eventsourcing.NewCommandBase[counter](id, counterType, newUser()),
+	})
+	require.NoError(t, err)
+
+	return id
+}
+
+func unpublished(t *testing.T, repo eventsourcing.EventRepository, aggregateType eventsourcing.AggregateType) int {
+	t.Helper()
+
+	events, err := repo.GetUnpublished(context.Background(), aggregateType, 100)
+	require.NoError(t, err)
+
+	return len(events)
+}
+
+func TestNew(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	stack, err := cqrs.New(ctx, counterConfig(eventrepository.NewInMemoryEventRepository()))
+	require.NoError(t, err)
+
+	assert.Equal(t, counterType, stack.AggregateType)
+	assert.NotNil(t, stack.Repository)
+	assert.NotNil(t, stack.UserFactory)
+	assert.NotNil(t, stack.Factory)
+	assert.NotNil(t, stack.Registry)
+	assert.NotNil(t, stack.Store)
+	assert.NotNil(t, stack.CommandHandler)
+	assert.NotNil(t, stack.Stream, "an in-memory stream is created when none is given")
+	assert.NotNil(t, stack.Publisher)
+	assert.NotNil(t, stack.ReadModel)
+
+	eventType, err := stack.Registry.EventTypeOf(&counterRenamed{})
+	require.NoError(t, err)
+	assert.Equal(t, evtCounterRenamed, eventType)
+}
+
+func TestNewWithoutReadModel(t *testing.T) {
+	cfg := counterConfig(eventrepository.NewInMemoryEventRepository())
+	cfg.ReadModel = nil
+
+	stack, err := cqrs.New(context.Background(), cfg)
+	require.NoError(t, err)
+
+	assert.Nil(t, stack.ReadModel)
+}
+
+func TestNewPublisherFeedsReadModel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	stack, err := cqrs.New(ctx, counterConfig(eventrepository.NewInMemoryEventRepository()))
+	require.NoError(t, err)
+
+	id := handleCreateCounter(t, stack)
+	go stack.Publisher.Run(ctx)
+
+	assert.Eventually(t, func() bool {
+		found, err := stack.ReadModel.Find(ctx, nil)
+
+		return err == nil && len(found) == 1 && found[0].AggregateId() == id
+	}, 5*time.Second, 10*time.Millisecond)
+}
+
+func TestNewPublisherNotStarted(t *testing.T) {
+	repo := eventrepository.NewInMemoryEventRepository()
+	stack, err := cqrs.New(context.Background(), counterConfig(repo))
+	require.NoError(t, err)
+
+	handleCreateCounter(t, stack)
+
+	assert.Equal(t, 1, unpublished(t, repo, counterType))
+}
+
+func TestNewPublisherReadsItsAggregateTypeOnly(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	repo := eventrepository.NewInMemoryEventRepository()
+	counters, err := cqrs.New(ctx, counterConfig(repo))
+	require.NoError(t, err)
+	gadgets, err := cqrs.New(ctx, cqrs.Config[gadget]{
+		Repository:         repo,
+		UserFactory:        newUser,
+		AggregateFactory:   newGadget,
+		Events:             []cqrs.EventRegistration[gadget]{{Type: evtGadgetCreated, Sample: &gadgetCreated{}}},
+		Outbox:             true,
+		PublisherBatchSize: 10,
+	})
+	require.NoError(t, err)
+
+	handleCreateCounter(t, counters)
+	_, err = gadgets.CommandHandler.HandleCommand(ctx, createGadget{
+		CommandBase: eventsourcing.NewCommandBase[gadget](uuid.New(), gadgetType, newUser()),
+	})
+	require.NoError(t, err)
+
+	go counters.Publisher.Run(ctx)
+
+	assert.Eventually(t, func() bool { return unpublished(t, repo, counterType) == 0 }, 5*time.Second, 10*time.Millisecond)
+	assert.Equal(t, 1, unpublished(t, repo, gadgetType))
+}
+
+func TestNewInvalidConfig(t *testing.T) {
+	tests := []struct {
+		name      string
+		mutate    func(*cqrs.Config[counter])
+		wantField string
+	}{
+		{"no repository", func(c *cqrs.Config[counter]) { c.Repository = nil }, "Repository"},
+		{"no user factory", func(c *cqrs.Config[counter]) { c.UserFactory = nil }, "UserFactory"},
+		{"no aggregate factory", func(c *cqrs.Config[counter]) { c.AggregateFactory = nil }, "AggregateFactory"},
+		{"read model without outbox", func(c *cqrs.Config[counter]) { c.Outbox = false }, "ReadModel"},
+		{"read model without created event", func(c *cqrs.Config[counter]) { c.ReadModel.Created = "" }, "ReadModel.Created"},
+		{"no batch size with outbox", func(c *cqrs.Config[counter]) { c.PublisherBatchSize = 0 }, "PublisherBatchSize"},
+		{"negative stream buffer", func(c *cqrs.Config[counter]) { c.EventStreamBuffer = -1 }, "EventStreamBuffer"},
+		{"nil aggregate", func(c *cqrs.Config[counter]) { c.AggregateFactory = func() *counter { return nil } }, "AggregateFactory"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := counterConfig(eventrepository.NewInMemoryEventRepository())
+			tt.mutate(&cfg)
+
+			stack, err := cqrs.New(context.Background(), cfg)
+
+			require.ErrorIs(t, err, eventsourcing.ErrInvalidConfig)
+			assert.ErrorContains(t, err, tt.wantField)
+			assert.Nil(t, stack)
+		})
+	}
+}
+
+func TestNewInvalidEvents(t *testing.T) {
+	tests := []struct {
+		name    string
+		events  []cqrs.EventRegistration[counter]
+		wantErr error
+	}{
+		{
+			name: "duplicate event type",
+			events: []cqrs.EventRegistration[counter]{
+				{Type: evtCounterCreated, Sample: &counterCreated{}},
+				{Type: evtCounterCreated, Sample: &counterRenamed{}},
+			},
+			wantErr: eventsourcing.ErrEventAlreadyRegistered,
+		},
+		{
+			name: "duplicate sample type",
+			events: []cqrs.EventRegistration[counter]{
+				{Type: evtCounterCreated, Sample: &counterCreated{}},
+				{Type: evtCounterRenamed, Sample: &counterCreated{}},
+			},
+			wantErr: eventsourcing.ErrEventAlreadyRegistered,
+		},
+		{
+			name:    "nil sample",
+			events:  []cqrs.EventRegistration[counter]{{Type: evtCounterCreated}},
+			wantErr: eventsourcing.ErrInvalidConfig,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := counterConfig(eventrepository.NewInMemoryEventRepository())
+			cfg.Events = tt.events
+
+			stack, err := cqrs.New(context.Background(), cfg)
+
+			require.ErrorIs(t, err, tt.wantErr)
+			assert.Nil(t, stack)
+		})
+	}
+}

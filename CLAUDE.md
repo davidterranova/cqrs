@@ -6,7 +6,7 @@ Conventions for this repository. Usage and examples: [README.md](README.md); dia
 
 `github.com/davidterranova/cqrs`: a generic Go library (Go 1.21, generics) for CQRS and event sourcing.
 
-- Public API = every exported identifier in `eventsourcing`, `readmodel`, `pg`, `xhttp`, `xlogs`,
+- Public API = every exported identifier in `cqrs` (root), `eventsourcing`, `readmodel`, `pg`, `xhttp`, `xlogs`,
   `xstrings` and `admin` (the README examples must keep compiling against it).
   The README code blocks are the files of `examples/group`; keep them identical.
   Nothing is `internal/`, so treat exported names, signatures, event JSON shape and the
@@ -20,12 +20,15 @@ Conventions for this repository. Usage and examples: [README.md](README.md); dia
   - `eventrepository/`: in-memory and Postgres (gorm) repositories.
   - `eventstream/`: in-memory event stream.
 - `readmodel/`: generic in-memory read model and event handler.
+- `cqrs` (root package, `cqrs.go`, `config.go`): `cqrs.New(ctx, cqrs.Config[T])` wires one aggregate type
+  (registry, store, command handler, publisher, optional in-memory read model). Its unit test is `cqrs_test.go`.
 - `pg/`: Postgres connection (`DBConfig`, `Open`), migrations (`pg/migrations`), docker bootstrap.
 - `admin/`: admin app: `usecase/` plus an HTTP adapter (`adapters/http`, OpenAPI in `openapi/`).
 - `examples/`: the README program (`examples/group`, `package main`). It may import any package of this
   module; nothing imports it. Its unit test runs it with the in-memory repository.
 - `xhttp/`: HTTP server, JSON, query and CORS helpers. `xlogs/`: logger setup. `xstrings/`: string helpers.
-- Imports go one way: `admin` -> `eventsourcing`/`xhttp`; `readmodel` -> `eventsourcing`;
+- Imports go one way: `admin` -> `cqrs`/`eventsourcing`/`xhttp`;
+  `cqrs` -> `eventsourcing`/`eventsourcing/eventstream`/`readmodel`; `readmodel` -> `eventsourcing`;
   `eventsourcing/*` subpackages -> `eventsourcing`; `pg` -> `xstrings`. `eventsourcing` imports no
   other package of this module; the `x*` packages import none. No cycles, no upward imports.
 

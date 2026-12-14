@@ -2,8 +2,9 @@ package admin
 
 import (
 	"context"
-	"time"
+	"fmt"
 
+	"github.com/davidterranova/cqrs"
 	"github.com/davidterranova/cqrs/admin/usecase"
 	"github.com/davidterranova/cqrs/eventsourcing"
 	"github.com/google/uuid"
@@ -18,33 +19,32 @@ type App[T eventsourcing.Aggregate] struct {
 	republishAggregate *usecase.RepublishAggregateHandler[T]
 }
 
-func NewApp[T eventsourcing.Aggregate](
-	eventRepository eventsourcing.EventRepository,
-	registry eventsourcing.EventRegistry[T],
-	userFactory eventsourcing.UserFactory,
-	aggregateType eventsourcing.AggregateType,
-	factory eventsourcing.AggregateFactory[T],
-) (*App[T], error) {
-	// set to false to disable CQRS and remain in eventsourcing context
-	CQRS := true
-	eventstore := eventsourcing.NewEventStore[T](eventRepository, registry, userFactory, CQRS)
+// NewApp builds the admin app from the stack of an aggregate type (see cqrs.New).
+// It returns an error wrapping eventsourcing.ErrInvalidConfig when the stack is nil.
+func NewApp[T eventsourcing.Aggregate](stack *cqrs.Stack[T]) (*App[T], error) {
+	if stack == nil {
+		return nil, fmt.Errorf("%w: stack is required", eventsourcing.ErrInvalidConfig)
+	}
+
+	// the admin app has its own command handler, with the cache disabled:
+	// it never shares cached aggregates with the application
 	commandHandler := eventsourcing.NewCommandHandler[T](
-		eventstore,
-		registry,
-		factory,
-		eventsourcing.CacheOption{Disabled: true, Size: 100, TTL: 30 * time.Second},
+		stack.Store,
+		stack.Registry,
+		stack.Factory,
+		eventsourcing.CacheOption{Disabled: true},
 	)
 
 	return &App[T]{
-		listEvent: usecase.NewListEventHandler(eventRepository),
+		listEvent: usecase.NewListEventHandler(stack.Repository),
 		loadAggregate: usecase.NewLoadAggregateHandler[T](
 			commandHandler,
-			eventRepository,
-			registry,
-			userFactory,
-			aggregateType,
+			stack.Repository,
+			stack.Registry,
+			stack.UserFactory,
+			stack.AggregateType,
 		),
-		republishAggregate: usecase.NewRepublishAggregateHandler[T](eventRepository), // should be set to nil if CQRS is disabled
+		republishAggregate: usecase.NewRepublishAggregateHandler[T](stack.Repository),
 	}, nil
 }
 

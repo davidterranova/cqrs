@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/davidterranova/cqrs"
 	"github.com/davidterranova/cqrs/eventsourcing"
 	"github.com/davidterranova/cqrs/eventsourcing/eventrepository"
-	"github.com/davidterranova/cqrs/eventsourcing/eventstream"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
 )
@@ -29,28 +29,33 @@ func run(ctx context.Context, name string) (*Group, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	// write model: events are stored in memory, with an outbox to publish them
-	repository := eventrepository.NewInMemoryEventRepository()
-	registry := eventsourcing.NewEventRegistry[Group]()
-	if err := RegisterEvents(registry); err != nil {
-		return nil, fmt.Errorf("failed to register events: %w", err)
+	// one call wires the write model (events stored in memory, with an outbox to publish them)
+	// and the read model (fed from an in-memory event stream)
+	stack, err := cqrs.New(ctx, cqrs.Config[Group]{
+		Repository:         eventrepository.NewInMemoryEventRepository(),
+		UserFactory:        newUser,
+		AggregateFactory:   NewGroup,
+		Events:             registrations(),
+		Outbox:             true,
+		PublisherBatchSize: 10,
+		PublisherBackoff:   true,
+		EventStreamBuffer:  10,
+		ReadModel:          &cqrs.ReadModelConfig{Created: EvtTypeGroupCreated},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to wire the group stack: %w", err)
 	}
-	store := eventsourcing.NewEventStore[Group](repository, registry, newUser, true)
-	commandHandler := eventsourcing.NewCommandHandler[Group](store, registry, NewGroup, eventsourcing.CacheOption{})
-
-	// read model: it is fed from the event stream
-	stream := eventstream.NewInMemoryPubSub[Group](ctx, 10)
-	publisher := eventsourcing.NewEventStreamPublisher[Group](repository, registry, GroupAggregateType, newUser, stream, 10, true)
-	groups := NewInMemoryReadModel(stream)
 
 	issuer := newUser()
-	group, err := NewCreateHandler(commandHandler).Create(ctx, issuer, name)
+	group, err := NewCreateHandler(stack.CommandHandler).Create(ctx, issuer, name)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create group: %w", err)
 	}
 
 	// the publisher moves the stored events from the outbox to the stream
-	go publisher.Run(ctx)
+	go stack.Publisher.Run(ctx)
+
+	groups := NewInMemoryReadModel(stack.ReadModel)
 
 	return waitForGroup(ctx, NewListHandler(groups), issuer, group.AggregateId(), name)
 }
