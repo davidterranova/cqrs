@@ -69,6 +69,11 @@ func (h *commandHandler[T]) HandleCommand(ctx context.Context, c Command[T]) (*T
 		return new(T), fmt.Errorf("command (%T) rejected on aggregate(%s#%s): %w", c, c.AggregateType(), c.AggregateId(), err)
 	}
 
+	// nothing to apply, cache or persist
+	if len(events) == 0 {
+		return aggregate, nil
+	}
+
 	// apply new events to aggregate
 	aggregate, err = h.ApplyEvents(ctx, aggregate, events...)
 	if err != nil {
@@ -130,14 +135,45 @@ func (h *commandHandler[T]) HydrateAggregateFromEvents(ctx context.Context, aggr
 
 func (h *commandHandler[T]) ApplyCommand(ctx context.Context, aggregate *T, c Command[T]) ([]Event[T], error) {
 	agg := *aggregate
+	// the command receives the aggregate and may change it: read the version before
+	aggregateId := agg.AggregateId()
+	aggregateVersion := agg.AggregateVersion()
+
 	// check if command is valid for aggregate and generate events
 	events, err := c.Apply(aggregate)
 	if err != nil {
 		return nil, fmt.Errorf("command (%T) is invalid for aggregate(%s#%s): %w", c, agg.AggregateType(), agg.AggregateId(), err)
 	}
 
+	assignVersions(events, firstEventVersion(aggregateId, aggregateVersion))
+
 	// return events
 	return events, nil
+}
+
+// firstEventVersion returns the version of the first event emitted on an aggregate:
+// 0 for a new aggregate, the current version + 1 otherwise
+func firstEventVersion(aggregateId uuid.UUID, aggregateVersion int) int {
+	if aggregateId == uuid.Nil && aggregateVersion == 0 {
+		return 0
+	}
+
+	return aggregateVersion + 1
+}
+
+// assignVersions numbers events in order from first, overwriting any version set by the command
+func assignVersions[T Aggregate](events []Event[T], first int) {
+	for i, e := range events {
+		e.SetBase(*NewEventBaseFromRepository[T](
+			e.Id(),
+			e.EventType(),
+			e.IssuedBy(),
+			e.IssuedAt(),
+			e.AggregateType(),
+			e.AggregateId(),
+			first+i,
+		))
+	}
 }
 
 func (h *commandHandler[T]) ApplyEvents(ctx context.Context, aggregate *T, events ...Event[T]) (*T, error) {

@@ -17,15 +17,16 @@ type EventBase[T Aggregate] struct {
 	aggregateVersion int
 }
 
-func NewEventBase[T Aggregate](aggregateType AggregateType, aggregateVersion int, eventType EventType, aggregateId uuid.UUID, issuedBy User) *EventBase[T] {
+// NewEventBase creates the base of an event emitted by a command.
+// The version is set to 0: the command handler numbers the events it receives from a command.
+func NewEventBase[T Aggregate](aggregateType AggregateType, eventType EventType, aggregateId uuid.UUID, issuedBy User) *EventBase[T] {
 	return &EventBase[T]{
-		eventId:          uuid.New(),
-		eventIssuedBy:    issuedBy,
-		eventIssuesAt:    time.Now().UTC(),
-		eventType:        eventType,
-		aggregateType:    aggregateType,
-		aggregateId:      aggregateId,
-		aggregateVersion: aggregateVersion,
+		eventId:       uuid.New(),
+		eventIssuedBy: issuedBy,
+		eventIssuesAt: time.Now().UTC(),
+		eventType:     eventType,
+		aggregateType: aggregateType,
+		aggregateId:   aggregateId,
 	}
 }
 

@@ -138,11 +138,10 @@ type evtTestAggregateCreated struct {
 	*eventsourcing.EventBase[testAggregate]
 }
 
-func newEvtTestAggregateCreated(aggregateId uuid.UUID, aggregateVersion int, issuedBy eventsourcing.User) *evtTestAggregateCreated {
+func newEvtTestAggregateCreated(aggregateId uuid.UUID, issuedBy eventsourcing.User) *evtTestAggregateCreated {
 	return &evtTestAggregateCreated{
 		EventBase: eventsourcing.NewEventBase[testAggregate](
 			testAggregateAggregateType,
-			aggregateVersion,
 			evtTypeTestAggregateCreated,
 			aggregateId,
 			issuedBy,
@@ -161,11 +160,10 @@ type evtTestAggregateValueSet struct {
 	value int
 }
 
-func newEvtTestAggregateValueSet(aggregateId uuid.UUID, aggregateVersion int, issuedBy eventsourcing.User, value int) *evtTestAggregateValueSet {
+func newEvtTestAggregateValueSet(aggregateId uuid.UUID, issuedBy eventsourcing.User, value int) *evtTestAggregateValueSet {
 	return &evtTestAggregateValueSet{
 		EventBase: eventsourcing.NewEventBase[testAggregate](
 			testAggregateAggregateType,
-			aggregateVersion,
 			evtTypeTestAggregateValueSet,
 			aggregateId,
 			issuedBy,
@@ -188,11 +186,11 @@ func TestInMemoryReadModelHandleEvent(t *testing.T) {
 	aggregateId1 := uuid.New()
 	aggregateId2 := uuid.New()
 	events := []eventsourcing.Event[testAggregate]{
-		newEvtTestAggregateCreated(aggregateId1, 0, nil),
-		newEvtTestAggregateValueSet(aggregateId1, 1, nil, 1),
-		newEvtTestAggregateValueSet(aggregateId1, 2, nil, 2),
-		newEvtTestAggregateCreated(aggregateId2, 0, nil),
-		newEvtTestAggregateValueSet(aggregateId2, 1, nil, 5),
+		newEvtTestAggregateCreated(aggregateId1, nil),
+		newEvtTestAggregateValueSet(aggregateId1, nil, 1),
+		newEvtTestAggregateValueSet(aggregateId1, nil, 2),
+		newEvtTestAggregateCreated(aggregateId2, nil),
+		newEvtTestAggregateValueSet(aggregateId2, nil, 5),
 	}
 
 	for _, e := range events {
