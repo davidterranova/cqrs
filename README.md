@@ -4,274 +4,376 @@ For the sack of the example, we just go through a CRUD use case.
 Feel free to implement the read model with the appropriate database architecture
 that matches your usecase.
 
+The code below is the program in [examples/group](./examples/group): a `Group` aggregate, its two events,
+the create command and an in-memory read model, wired together. Run it with `go run ./examples/group`.
+Each code block is the content of one file of the program, without its `package` and `import` lines.
+
 Contributing: see [CLAUDE.md](./CLAUDE.md) for the repository conventions (layout, tests, checks).
 
 ## Write model: creating a new aggregate
 
-1. Define a new struct that embed `eventsourcing.AggregateBase`
-   ```go
-   const GroupAggregateType eventsourcing.AggregateType = "group"
+1. Define a new struct that embed `eventsourcing.AggregateBase` (`group.go`)
 
-   // Group is the aggregate root
-   type Group struct {
-     *eventsourcing.AggregateBase[Group]
+```go
+const GroupAggregateType eventsourcing.AggregateType = "group"
 
-     // it has a name property that is private to make sure it is only updated 
-     // through domain events
-     name string
-   }
+// Group is the aggregate root
+type Group struct {
+	*eventsourcing.AggregateBase[Group]
 
-   // NewGroup is creates a new Group aggregate
-   func NewGroup() *Group {
-      return &Group{
-        AggregateBase: eventsourcing.NewAggregateBase[Group](uuid.Nil, 0),
-      }
-    }
+	// it has a name property that is private to make sure it is only updated
+	// through domain events
+	name string
+}
 
-   // AggregateType is required to implement the Aggregate interface
-   func (g Group) AggregateType() eventsourcing.AggregateType {
-     return GroupAggregateType
-   }
+// NewGroup creates a new Group aggregate
+func NewGroup() *Group {
+	return &Group{
+		AggregateBase: eventsourcing.NewAggregateBase[Group](uuid.Nil, 0),
+	}
+}
 
-   // Name makes the name property accessible
-   func (g Group) Name() string {
-     return g.name
-   }
-   ```
+// AggregateType is required to implement the Aggregate interface
+func (g Group) AggregateType() eventsourcing.AggregateType {
+	return GroupAggregateType
+}
 
-2. Define and register events
-   ```go
-   const EvtTypeGroupCreated       eventsourcing.EventType = "group.created"
+// Name makes the name property accessible
+func (g Group) Name() string {
+	return g.name
+}
+```
 
-   // RegisterEvents registers events so they can be hydrated from the event store
-   func RegisterEvents(registry eventsourcing.EventRegistry[Group]) {
-      registry.Register(EvtTypeGroupCreated, func() eventsourcing.Event[Group] {
-        return &EvtGroupCreated{
-          EventBase: &eventsourcing.EventBase[Group]{},
-        }
-      })
-      registry.Register(EvtTypeGroupNameSet, func() eventsourcing.Event[Group] {
-        return &EvtGroupNameSet{
-          EventBase: &eventsourcing.EventBase[Group]{},
-        }
-      })
-    }
+2. Define and register events (`events.go`)
 
-    // EvtGroupCreated is emitted when a group is created
-    type EvtGroupCreated struct {
-      *eventsourcing.EventBase[Group]
-    }
+The command handler numbers the events a command returns, in order: from 0 for a new aggregate,
+from the current version + 1 for an existing one. Events do not carry a version you set.
 
-    // NewEvtGroupCreated is a helper to create a new EvtGroupCreated event 
-    // with the appropriate event base
-    func NewEvtGroupCreated(aggregateId uuid.UUID, aggregateVersion int, createdBy eventsourcing.User) *EvtGroupCreated {
-      return &EvtGroupCreated{
-        EventBase: eventsourcing.NewEventBase[Group](
-          GroupAggregateType,
-          aggregateVersion,
-          EvtTypeGroupCreated,
-          aggregateId,
-          createdBy,
-        ),
-      }
-    }
+```go
+const (
+	EvtTypeGroupCreated eventsourcing.EventType = "group.created"
+	EvtTypeGroupNameSet eventsourcing.EventType = "group.name-set"
+)
 
-    // Apply performs the changes on the aggregate
-    func (e EvtGroupCreated) Apply(g *Group) error {
-      // helper to define the aggregate base properties (created_at, ..)
-      // on creation event we call init instead of process
-      g.Init(e)
+// RegisterEvents registers events so they can be hydrated from the event store
+func RegisterEvents(registry eventsourcing.EventRegistry[Group]) {
+	registry.Register(EvtTypeGroupCreated, func() eventsourcing.Event[Group] {
+		return &EvtGroupCreated{
+			EventBase: &eventsourcing.EventBase[Group]{},
+		}
+	})
+	registry.Register(EvtTypeGroupNameSet, func() eventsourcing.Event[Group] {
+		return &EvtGroupNameSet{
+			EventBase: &eventsourcing.EventBase[Group]{},
+		}
+	})
+}
 
-      return nil
-    }
+// EvtGroupCreated is emitted when a group is created
+type EvtGroupCreated struct {
+	*eventsourcing.EventBase[Group]
+}
 
-    // EvtGroupNameSet is emitted when name is set
-    type EvtGroupNameSet struct {
-      *eventsourcing.EventBase[Group]
-      // Name is the new name of the group
-      //! Make sure to have all the properties of the event exported
-      //! or they will not be marshalled / unmarshalled properly
-      Name string
-    }
+// NewEvtGroupCreated is a helper to create a new EvtGroupCreated event
+// with the appropriate event base
+func NewEvtGroupCreated(aggregateId uuid.UUID, createdBy eventsourcing.User) *EvtGroupCreated {
+	return &EvtGroupCreated{
+		EventBase: eventsourcing.NewEventBase[Group](
+			GroupAggregateType,
+			EvtTypeGroupCreated,
+			aggregateId,
+			createdBy,
+		),
+	}
+}
 
-    func NewEvtGroupNameSet(aggregateId uuid.UUID, aggregateVersion int, updatedBy eventsourcing.User, name string) *EvtGroupNameSet {
-      return &EvtGroupNameSet{
-        EventBase: eventsourcing.NewEventBase[Group](
-          GroupAggregateType,
-          aggregateVersion,
-          EvtTypeGroupNameSet,
-          aggregateId,
-          updatedBy,
-        ),
-        Name: name,
-      }
-    }
+// Apply performs the changes on the aggregate
+func (e EvtGroupCreated) Apply(g *Group) error {
+	// helper to define the aggregate base properties (created_at, ..)
+	// on creation event we call init instead of process
+	g.Init(e)
 
-    func (e EvtGroupNameSet) Apply(g *Group) error {
-      // helper to define the aggregate base properties (modified_at, ..)
-      g.Process(e)
-      // update the aggregate name
-      g.name = e.name
+	return nil
+}
 
-      return nil
-    }
-   ```
-3. Create use case
-   ```go
-    // cmdCreate is the command to create a new group
-    type cmdCreate struct {
-      // to make cmdCreate a command
-      eventsourcing.CommandBase[domain.Group]
-      // Name the property of the command
-      Name string `validate:"required"`
-    }
+// EvtGroupNameSet is emitted when name is set
+type EvtGroupNameSet struct {
+	*eventsourcing.EventBase[Group]
+	// Name is the new name of the group
+	//! Make sure to have all the properties of the event exported
+	//! or they will not be marshalled / unmarshalled properly
+	Name string
+}
 
-    // CreateHandler is the usecase handler 
-    type CreateHandler struct {
-      validator      *validator.Validate
-      commandHandler eventsourcing.CommandHandler[domain.Group]
-    }
+func NewEvtGroupNameSet(aggregateId uuid.UUID, updatedBy eventsourcing.User, name string) *EvtGroupNameSet {
+	return &EvtGroupNameSet{
+		EventBase: eventsourcing.NewEventBase[Group](
+			GroupAggregateType,
+			EvtTypeGroupNameSet,
+			aggregateId,
+			updatedBy,
+		),
+		Name: name,
+	}
+}
 
-    func NewCreateHandler(commandHandler eventsourcing.CommandHandler[domain.Group]) CreateHandler {
-      validator := validator.New(validator.WithRequiredStructEnabled())
+func (e EvtGroupNameSet) Apply(g *Group) error {
+	// helper to define the aggregate base properties (modified_at, ..)
+	g.Process(e)
+	// update the aggregate name
+	g.name = e.Name
 
-      return CreateHandler{
-        commandHandler: commandHandler,
-        validator:      validator,
-      }
-    }
+	return nil
+}
+```
 
-    func (h CreateHandler) Create(ctx context.Context, issuer eventsourcing.User, name string) (*domain.Group, error) {
-      // let's validate the command
-      err := h.validator.Struct(cmd)
-      if err != nil {
-        log.Error().Err(err).Msg("create: invalid command")
-        return nil, err
-      }
+3. Create use case (`create.go`)
 
-      // aggregate is not loaded from the eventstore at this stage
-      // it is cheap to perform any business logic check at this stage
-      // like checking if it is possible to create a group for this issuer
-      
-      // we should return an error if the command should not be accepted
+```go
+// cmdCreate is the command to create a new group
+type cmdCreate struct {
+	// to make cmdCreate a command
+	eventsourcing.CommandBase[Group]
+	// Name the property of the command
+	Name string
+}
 
-      return h.commandHandler.HandleCommand(
-        ctx, 
-        cmdCreate{
-          CommandBase: eventsourcing.NewCommandBase[domain.Group](
-            uuid.New(), // new aggregate id
-            domain.AggregateGroup, // aggregate type
-            issuer, // tracking who did create that group
-          ),
-          Name: name,
-        },  
-      )
-    }
+// CreateHandler is the usecase handler
+type CreateHandler struct {
+	commandHandler eventsourcing.CommandHandler[Group]
+}
 
-    // Apply returns a list of events that should be emitted when the command is applied
-    func (c cmdCreate) Apply(aggregate *domain.Group) ([]eventsourcing.Event[domain.Group], error) {
-      // aggregate is at this stage loaded from write model (eventstore)
-      // more advanced business logic involving the aggregate itself
-      // should be done here
+func NewCreateHandler(commandHandler eventsourcing.CommandHandler[Group]) CreateHandler {
+	return CreateHandler{
+		commandHandler: commandHandler,
+	}
+}
 
-      return []eventsourcing.Event[domain.Group]{
-        // the new group is created
-        domain.NewEvtGroupCreated(c.AggregateId(), 0, c.IssuedBy()),
-        // the name is set
-        domain.NewEvtGroupNameSet(c.AggregateId(), 1, c.IssuedBy(), c.Name),
-      }, nil
-    }
-   ```
+func (h CreateHandler) Create(ctx context.Context, issuer eventsourcing.User, name string) (*Group, error) {
+	// let's validate the command
+	if name == "" {
+		log.Error().Msg("create: invalid command")
+		return nil, errors.New("create: name is required")
+	}
 
-   At this point we have an event sourcing system for creating groups
+	// aggregate is not loaded from the eventstore at this stage
+	// it is cheap to perform any business logic check at this stage
+	// like checking if it is possible to create a group for this issuer
+
+	// we should return an error if the command should not be accepted
+
+	return h.commandHandler.HandleCommand(
+		ctx,
+		cmdCreate{
+			CommandBase: eventsourcing.NewCommandBase[Group](
+				uuid.New(),         // new aggregate id
+				GroupAggregateType, // aggregate type
+				issuer,             // tracking who did create that group
+			),
+			Name: name,
+		},
+	)
+}
+
+// Apply returns a list of events that should be emitted when the command is applied
+func (c cmdCreate) Apply(aggregate *Group) ([]eventsourcing.Event[Group], error) {
+	// aggregate is at this stage loaded from write model (eventstore)
+	// more advanced business logic involving the aggregate itself
+	// should be done here
+
+	return []eventsourcing.Event[Group]{
+		// the new group is created
+		NewEvtGroupCreated(c.AggregateId(), c.IssuedBy()),
+		// the name is set
+		NewEvtGroupNameSet(c.AggregateId(), c.IssuedBy(), c.Name),
+	}, nil
+}
+```
+
+At this point we have an event sourcing system for creating groups
 
 ## Read model: handling events
 
 The following is a generic read model implementation that suits development and tests purposes.
-The generic read model can also be used in combination with proper database implementation 
+The generic read model can also be used in combination with proper database implementation
 for scaffolding purposes but should ideally be replaced by a custom implementation
 to decrease the number of round trips and queries to the database.
 
-1. Create a new read model (in memory for the example, relying on the generic one from the library)
-   ```go
-    type GroupQuery struct {
-      id *uuid.UUID
-    }
+1. Create a new read model (in memory for the example, relying on the generic one from the library) (`readmodel.go`)
 
-    func NewGroupQuery(id *uuid.UUID) *GroupQuery {
-      return &GroupQuery{
-        id: id,
-      }
-    }
+```go
+type GroupQuery struct {
+	id *uuid.UUID
+}
 
-    func (q GroupQuery) Id() *uuid.UUID {
-      return q.id
-    }
+func NewGroupQuery(id *uuid.UUID) GroupQuery {
+	return GroupQuery{
+		id: id,
+	}
+}
 
-    type inMemoryReadModel struct {
-      rm *readmodel.InMemoryReadModel[domain.Group]
-    }
+func (q GroupQuery) Id() *uuid.UUID {
+	return q.id
+}
 
-    func NewInMemoryReadModel(eventStream eventsourcing.Subscriber[domain.Group]) *inMemoryReadModel {
-      return &inMemoryReadModel{
-        rm: readmodel.NewInMemoryReadModel[domain.Group](
-          eventStream,
-          domain.NewGroup,
-          domain.EvtTypeGroupCreated,
-          eventsourcing.EvtTypeNil, // Replace by the appropriate event type when the event is implemented
-        ),
-      }
-    }
+type inMemoryReadModel struct {
+	rm *readmodel.InMemoryReadModel[Group]
+}
 
-    // HandleEvent definition is optional as Find and Get will handle the job
-    // however it might be useful to have it exposed for testing purpose (manually injecting events)
-    func (l *inMemoryReadModel) HandleEvent(e eventsourcing.Event[domain.Group]) {
-      l.rm.HandleEvent(e)
-    }
+func NewInMemoryReadModel(eventStream eventsourcing.Subscriber[Group]) *inMemoryReadModel {
+	return &inMemoryReadModel{
+		rm: readmodel.NewInMemoryReadModel[Group](
+			eventStream,
+			NewGroup,
+			EvtTypeGroupCreated,
+			eventsourcing.EvtTypeNil, // Replace by the appropriate event type when the event is implemented
+		),
+	}
+}
 
-    func (l *inMemoryReadModel) Find(ctx context.Context, query GroupQuery) ([]*domain.Group, error) {
-      return l.rm.Find(ctx, aggregateMatcher(query))
-    }
+func (l *inMemoryReadModel) Find(ctx context.Context, query GroupQuery) ([]*Group, error) {
+	return l.rm.Find(ctx, aggregateMatcher(query))
+}
 
-    func (l *inMemoryReadModel) Get(ctx context.Context, query GroupQuery) (*domain.Group, error) {
-      return l.rm.Get(ctx, aggregateMatcher(query))
-    }
+func (l *inMemoryReadModel) Get(ctx context.Context, query GroupQuery) (*Group, error) {
+	return l.rm.Get(ctx, aggregateMatcher(query))
+}
 
-    // aggregateMatcher is a helper function to build the aggregate matcher based on the query
-    // in a database scenario it would be used to build the where clause
-    func aggregateMatcher(query GroupQuery) readmodel.AggregateMatcher[domain.Group] {
-      var matcher readmodel.AggregateMatcher[domain.Group]
+// aggregateMatcher is a helper function to build the aggregate matcher based on the query
+// in a database scenario it would be used to build the where clause
+func aggregateMatcher(query GroupQuery) readmodel.AggregateMatcher[Group] {
+	// a query without id matches every group
+	return readmodel.AggregateMatcherAnd[Group](
+		readmodel.AggregateMatcherAggregateId[Group](query.Id()),
+	)
+}
+```
 
-      if query != nil {
-        matcher = readmodel.AggregateMatcherAnd[domain.Group](
-          readmodel.AggregateMatcherAggregateId[domain.Group](query.Id()),
-        )
-      }
+2. Create the list use case (`list.go`)
 
-      return matcher
-    }
-   ```
-2. Create the list use case
-   ```go
-   type GroupReadModel interface {
-      Find(ctx context.Context, query GroupQuery) ([]*domain.Group, error)
-      Get(ctx context.Context, query GroupQuery) (*domain.Group, error)
-    }
+```go
+type GroupReadModel interface {
+	Find(ctx context.Context, query GroupQuery) ([]*Group, error)
+	Get(ctx context.Context, query GroupQuery) (*Group, error)
+}
 
-    type ListHandler struct {
-      groupReadModel GroupReadModel
-    }
+type ListHandler struct {
+	groupReadModel GroupReadModel
+}
 
-    func NewListHandler(groupReadModel GroupReadModel) ListHandler {
-      return ListHandler{
-        groupReadModel: groupReadModel,
-      }
-    }
+func NewListHandler(groupReadModel GroupReadModel) ListHandler {
+	return ListHandler{
+		groupReadModel: groupReadModel,
+	}
+}
 
-    func (h ListHandler) List(ctx context.Context, issuedBy eventsourcing.User, query GroupQuery) ([]*domain.Group, error) {
-      // TODO: check if possible to list groups for this issuer
-      return h.groupReadModel.Find(ctx, query)
-    }
-   ```
+func (h ListHandler) List(ctx context.Context, issuedBy eventsourcing.User, query GroupQuery) ([]*Group, error) {
+	// TODO: check if possible to list groups for this issuer
+	return h.groupReadModel.Find(ctx, query)
+}
+```
+
+## Wiring
+
+1. A minimal user (`user.go`)
+
+```go
+// user is a minimal eventsourcing.User
+type user struct {
+	id uuid.UUID
+}
+
+func newUser() eventsourcing.User {
+	return &user{id: uuid.New()}
+}
+
+func (u *user) Id() uuid.UUID {
+	return u.id
+}
+
+// String is how the user is stored with the events
+func (u *user) String() string {
+	return u.id.String()
+}
+
+// FromString restores the user from what String returned
+func (u *user) FromString(s string) error {
+	id, err := uuid.Parse(s)
+	if err != nil {
+		return fmt.Errorf("invalid user id: %w", err)
+	}
+	u.id = id
+
+	return nil
+}
+```
+
+2. Wire the write model and the read model, create a group and read it back (`main.go`)
+
+```go
+func main() {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	group, err := run(ctx, "my group")
+	cancel()
+	if err != nil {
+		log.Fatal().Err(err).Msg("run failed")
+	}
+
+	fmt.Printf("group %s is named %q\n", group.AggregateId(), group.Name())
+}
+
+// run wires the write model and the read model, creates a group
+// and reads it back from the read model
+func run(ctx context.Context, name string) (*Group, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	// write model: events are stored in memory, with an outbox to publish them
+	repository := eventrepository.NewInMemoryEventRepository()
+	registry := eventsourcing.NewEventRegistry[Group]()
+	RegisterEvents(registry)
+	store := eventsourcing.NewEventStore[Group](repository, registry, newUser, true)
+	commandHandler := eventsourcing.NewCommandHandler[Group](store, NewGroup, eventsourcing.CacheOption{})
+
+	// read model: it is fed from the event stream
+	stream := eventstream.NewInMemoryPubSub[Group](ctx, 10)
+	publisher := eventsourcing.NewEventStreamPublisher[Group](repository, registry, GroupAggregateType, newUser, stream, 10, true)
+	groups := NewInMemoryReadModel(stream)
+
+	issuer := newUser()
+	group, err := NewCreateHandler(commandHandler).Create(ctx, issuer, name)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create group: %w", err)
+	}
+
+	// the publisher moves the stored events from the outbox to the stream
+	go publisher.Run(ctx)
+
+	return waitForGroup(ctx, NewListHandler(groups), issuer, group.AggregateId(), name)
+}
+
+// waitForGroup polls the read model until it holds the group with that name:
+// the read model is eventually consistent
+func waitForGroup(ctx context.Context, list ListHandler, issuer eventsourcing.User, id uuid.UUID, name string) (*Group, error) {
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		groups, err := list.List(ctx, issuer, NewGroupQuery(&id))
+		if err != nil {
+			return nil, fmt.Errorf("failed to list groups: %w", err)
+		}
+		if len(groups) == 1 && groups[0].Name() == name {
+			return groups[0], nil
+		}
+
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("group %s not in the read model: %w", id, ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+```
 
 ![event sourcing approach](./doc/eventsourcing.png)

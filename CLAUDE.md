@@ -8,6 +8,7 @@ Conventions for this repository. Usage and examples: [README.md](README.md); dia
 
 - Public API = every exported identifier in `eventsourcing`, `readmodel`, `pg`, `xhttp`, `xlogs`,
   `xstrings` and `admin` (the README examples must keep compiling against it).
+  The README code blocks are the files of `examples/group`; keep them identical.
   Nothing is `internal/`, so treat exported names, signatures, event JSON shape and the
   `pg/migrations` schema as API.
 - Breaking changes: avoid them. If unavoidable, call it out in the PR description. Never edit an
@@ -21,6 +22,8 @@ Conventions for this repository. Usage and examples: [README.md](README.md); dia
 - `readmodel/`: generic in-memory read model and event handler.
 - `pg/`: Postgres connection (`DBConfig`, `Open`), migrations (`pg/migrations`), docker bootstrap.
 - `admin/`: admin app: `usecase/` plus an HTTP adapter (`adapters/http`, OpenAPI in `openapi/`).
+- `examples/`: the README program (`examples/group`, `package main`). It may import any package of this
+  module; nothing imports it. Its unit test runs it with the in-memory repository.
 - `xhttp/`: HTTP server, JSON, query and CORS helpers. `xlogs/`: logger setup. `xstrings/`: string helpers.
 - Imports go one way: `admin` -> `eventsourcing`/`xhttp`; `readmodel` -> `eventsourcing`;
   `eventsourcing/*` subpackages -> `eventsourcing`; `pg` -> `xstrings`. `eventsourcing` imports no
