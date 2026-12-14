@@ -16,6 +16,8 @@ services:
       timeout: 1s
       retries: 10
 
+  # Applies the former, frozen migration files (schema eventstore, history in schema_migrations).
+  # Applications use pg.Setup instead; the integration tests then adopt this database.
   migrate:
     image: migrate/migrate
     env_file: .env.docker

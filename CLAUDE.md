@@ -22,14 +22,21 @@ Conventions for this repository. Usage and examples: [README.md](README.md); dia
 - `readmodel/`: generic in-memory read model and event handler.
 - `cqrs` (root package, `cqrs.go`, `config.go`): `cqrs.New(ctx, cqrs.Config[T])` wires one aggregate type
   (registry, store, command handler, publisher, optional in-memory read model). Its unit test is `cqrs_test.go`.
-- `pg/`: Postgres connection (`DBConfig`, `Open`), migrations (`pg/migrations`), docker bootstrap.
+- `pg/`: Postgres connection (`DBConfig`, `Open`), setup in code (`pg.Setup`, `CreateSchema`, `Migrations`:
+  schema creation, then the library migration set in a configurable schema, each set with its own history
+  table `schema_migrations_<key>`), docker bootstrap.
+  - `pg/library/`: the schema-independent library migration files, exported as `pg.EventSourcingFS`.
+    Idempotent, so a database made by the former set adopts them (`libraryBaseline` looks at the tables).
+  - `pg/migrations/`: the former files, hard-coded to `eventstore`, frozen (never edit). Kept only because
+    the `migrate` service of `docker-compose.yml` applies them; `make test` thus also covers the upgrade.
 - `admin/`: admin app: `usecase/` plus an HTTP adapter (`adapters/http`, OpenAPI in `openapi/`).
 - `examples/`: the README program (`examples/group`, `package main`). It may import any package of this
   module; nothing imports it. Its unit test runs it with the in-memory repository.
 - `xhttp/`: HTTP server, JSON, query and CORS helpers. `xlogs/`: logger setup. `xstrings/`: string helpers.
 - Imports go one way: `admin` -> `cqrs`/`eventsourcing`/`xhttp`;
   `cqrs` -> `eventsourcing`/`eventsourcing/eventstream`/`readmodel`; `readmodel` -> `eventsourcing`;
-  `eventsourcing/*` subpackages -> `eventsourcing`; `pg` -> `xstrings`. `eventsourcing` imports no
+  `eventsourcing/*` subpackages -> `eventsourcing`; `eventsourcing/eventrepository` -> `pg` (schema name
+  check); `pg` -> `xstrings`. `eventsourcing` imports no
   other package of this module; the `x*` packages import none. No cycles, no upward imports.
 
 ## Logging
