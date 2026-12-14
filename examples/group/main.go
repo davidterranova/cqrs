@@ -33,7 +33,6 @@ func run(ctx context.Context, name string) (*Group, error) {
 	// and the read model (fed from an in-memory event stream)
 	stack, err := cqrs.New(ctx, cqrs.Config[Group]{
 		Repository:         eventrepository.NewInMemoryEventRepository(),
-		UserFactory:        newUser,
 		AggregateFactory:   NewGroup,
 		Events:             registrations(),
 		Outbox:             true,
@@ -46,7 +45,7 @@ func run(ctx context.Context, name string) (*Group, error) {
 		return nil, fmt.Errorf("failed to wire the group stack: %w", err)
 	}
 
-	issuer := newUser()
+	issuer := eventsourcing.UUIDUserFactory()
 	group, err := NewCreateHandler(stack.CommandHandler).Create(ctx, issuer, name)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create group: %w", err)

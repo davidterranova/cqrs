@@ -25,7 +25,8 @@ type ReadModelConfig struct {
 type Config[T eventsourcing.Aggregate] struct {
 	// Repository stores the events (required)
 	Repository eventsourcing.EventRepository
-	// UserFactory creates the users of the stored events (required)
+	// UserFactory creates the users of the stored events; when nil, eventsourcing.UUIDUserFactory is used,
+	// which fails to load events whose issuer is not a UUID
 	UserFactory eventsourcing.UserFactory
 	// AggregateFactory creates an empty aggregate; the aggregate type is taken from it (required)
 	AggregateFactory eventsourcing.AggregateFactory[T]
@@ -57,8 +58,6 @@ func (c Config[T]) validate() error {
 	switch {
 	case c.Repository == nil:
 		return invalid("Repository is required")
-	case c.UserFactory == nil:
-		return invalid("UserFactory is required")
 	case c.AggregateFactory == nil:
 		return invalid("AggregateFactory is required")
 	}

@@ -39,6 +39,10 @@ func New[T eventsourcing.Aggregate](ctx context.Context, cfg Config[T]) (*Stack[
 		return nil, err
 	}
 
+	if cfg.UserFactory == nil {
+		cfg.UserFactory = eventsourcing.UUIDUserFactory
+	}
+
 	sample := cfg.AggregateFactory()
 	if sample == nil {
 		return nil, invalid("AggregateFactory returned nil")
