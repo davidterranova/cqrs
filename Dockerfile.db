@@ -1,0 +1,5 @@
+# Postgres with the bootstrap script baked in, not bind-mounted: a CI job whose Docker daemon
+# runs elsewhere (Gitea Actions) does not see the checkout, and a bind mount would come up empty.
+FROM public.ecr.aws/docker/library/postgres:14.3
+
+COPY pg/bootstrap/ /docker-entrypoint-initdb.d/

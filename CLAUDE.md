@@ -24,7 +24,7 @@ Conventions for this repository. Usage and examples: [README.md](README.md); dia
   (registry, store, command handler, publisher, optional in-memory read model). Its unit test is `cqrs_test.go`.
 - `pg/`: Postgres connection (`DBConfig`, `Open`), setup in code (`pg.Setup`, `CreateSchema`, `Migrations`:
   schema creation, then the library migration set in a configurable schema, each set with its own history
-  table `schema_migrations_<key>`), docker bootstrap.
+  table `schema_migrations_<key>`), docker bootstrap (`pg/bootstrap/`, copied into the `db` image).
   - `pg/library/`: the schema-independent library migration files, exported as `pg.EventSourcingFS`.
     Idempotent, so a database made by the former set adopts them (`libraryBaseline` looks at the tables).
   - `pg/migrations/`: the former files, hard-coded to `eventstore`, frozen (never edit). Kept only because
@@ -65,10 +65,12 @@ Conventions for this repository. Usage and examples: [README.md](README.md); dia
     (`readmodel/inmemory_readmodel_test.go`, `eventsourcing/eventrepository/inmemory_event_repository_test.go`).
   - `//go:build integration`: needs Postgres; file `*_integration_test.go`, external test package
     (`pg_event_repository_integration_test.go`).
-- Postgres comes from `docker-compose.yml` (`db`, `migrate`, `cqrs-test` services). `.env.docker` is
+- Postgres comes from `docker-compose.yml` (`db`, `migrate`, `cqrs-test` services). Their images are
+  built (`Dockerfile.db`, `Dockerfile.migrate`, `Dockerfile.test`) with the files they need copied in:
+  no bind mounts, because the Gitea job's Docker daemon cannot see the checkout. `.env.docker` is
   the in-network config (host `db:5432`) used by compose and the Makefile. `.env` points at
   `127.0.0.1:5435`: uncomment the `ports` mapping of `db` in `docker-compose.yml`, then
-  `docker compose up db -d && docker compose run migrate`, and run integration tests with the
+  `docker compose up --build -d db && docker compose run --build migrate`, and run integration tests with the
   `.env` variables exported (the test falls back to that same URL if they are unset).
 
 ## Checks
