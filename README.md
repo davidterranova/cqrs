@@ -147,9 +147,8 @@ func (h CreateHandler) Create(ctx context.Context, issuer eventsourcing.User, na
 		ctx,
 		cmdCreate{
 			CommandBase: eventsourcing.NewCommandBase[Group](
-				uuid.New(),         // new aggregate id
-				GroupAggregateType, // aggregate type
-				issuer,             // tracking who did create that group
+				uuid.New(), // new aggregate id
+				issuer,     // tracking who did create that group
 			),
 			Name: name,
 		},
@@ -253,48 +252,22 @@ func (h ListHandler) List(ctx context.Context, issuedBy eventsourcing.User, quer
 `cqrs.New(ctx, cqrs.Config[T]{...})` builds, for one aggregate type, the event registry, the event store,
 the command handler, the event publisher and, when `ReadModel` is set, the in-memory read model.
 The aggregate type is taken from `T` (through `AggregateFactory`). The configuration takes the event repository,
-the user factory, the aggregate factory, the event registrations, the outbox switch, the cache options,
+an optional user factory, the aggregate factory, the event registrations, the outbox switch, the cache options,
 the publisher batch size and backoff, an optional event stream (an in-memory one is created when there is none,
 with `EventStreamBuffer` as its buffer) and the created and deleted event types of the read model.
 An invalid configuration returns an error wrapping `eventsourcing.ErrInvalidConfig` that names the field.
-The publisher is not started: the application starts it (`go stack.Publisher.Run(ctx)`).
+With `Outbox`, `cqrs.New` starts the publisher, which runs until `ctx` is done; without `Outbox` it starts none.
+Set `ManualPublisher: true` to keep it stopped and start it yourself (`go stack.Publisher.Run(ctx)`).
+A publisher runs one loop at a time: `Run` on a running publisher returns at once and logs an error.
 The admin app is built from the result: `admin.NewApp(stack)`.
 The individual constructors stay exported for custom wiring.
 
-1. A minimal user (`user.go`)
+The users come from `eventsourcing.UUIDUser`, a user identified by a UUID and stored as its canonical text
+(`eventsourcing.NewUUIDUser(id)`, `eventsourcing.UUIDUserFactory`). When `UserFactory` is not set, `cqrs.New` uses
+`eventsourcing.UUIDUserFactory`; loading events whose issuer is not a UUID then fails, and the application must set its
+own `UserFactory`. Applications that need more attributes implement `eventsourcing.User` themselves.
 
-```go
-// user is a minimal eventsourcing.User
-type user struct {
-	id uuid.UUID
-}
-
-func newUser() eventsourcing.User {
-	return &user{id: uuid.New()}
-}
-
-func (u *user) Id() uuid.UUID {
-	return u.id
-}
-
-// String is how the user is stored with the events
-func (u *user) String() string {
-	return u.id.String()
-}
-
-// FromString restores the user from what String returned
-func (u *user) FromString(s string) error {
-	id, err := uuid.Parse(s)
-	if err != nil {
-		return fmt.Errorf("invalid user id: %w", err)
-	}
-	u.id = id
-
-	return nil
-}
-```
-
-2. Wire the write model and the read model, create a group and read it back (`main.go`)
+Wire the write model and the read model, create a group and read it back (`main.go`)
 
 ```go
 func main() {
@@ -315,10 +288,10 @@ func run(ctx context.Context, name string) (*Group, error) {
 	defer cancel()
 
 	// one call wires the write model (events stored in memory, with an outbox to publish them)
-	// and the read model (fed from an in-memory event stream)
+	// and the read model (fed from an in-memory event stream); with the outbox, New also starts the publisher,
+	// which moves the stored events from the outbox to the stream until ctx is done
 	stack, err := cqrs.New(ctx, cqrs.Config[Group]{
 		Repository:         eventrepository.NewInMemoryEventRepository(),
-		UserFactory:        newUser,
 		AggregateFactory:   NewGroup,
 		Events:             registrations(),
 		Outbox:             true,
@@ -331,14 +304,11 @@ func run(ctx context.Context, name string) (*Group, error) {
 		return nil, fmt.Errorf("failed to wire the group stack: %w", err)
 	}
 
-	issuer := newUser()
+	issuer := eventsourcing.UUIDUserFactory()
 	group, err := NewCreateHandler(stack.CommandHandler).Create(ctx, issuer, name)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create group: %w", err)
 	}
-
-	// the publisher moves the stored events from the outbox to the stream
-	go stack.Publisher.Run(ctx)
 
 	groups := NewInMemoryReadModel(stack.ReadModel)
 

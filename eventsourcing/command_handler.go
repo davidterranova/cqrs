@@ -59,17 +59,33 @@ func NewCommandHandler[T Aggregate](eventStore EventStore[T], registry EventRegi
 	return cmdHandler
 }
 
+// aggregateType returns the type of the aggregates of the handler, taken from the aggregate factory
+func (h *commandHandler[T]) aggregateType() (AggregateType, error) {
+	sample := h.factory()
+	if sample == nil {
+		return "", ErrNilAggregate
+	}
+
+	return (*sample).AggregateType(), nil
+}
+
 func (h *commandHandler[T]) HandleCommand(ctx context.Context, c Command[T]) (*T, error) {
-	// hydrate aggregate
-	aggregate, err := h.HydrateAggregate(ctx, c.AggregateType(), c.AggregateId())
+	// the command does not tell the aggregate type: it is the one of T
+	aggregateType, err := h.aggregateType()
 	if err != nil {
-		return new(T), fmt.Errorf("failed to hydrate aggregate(%s#%s): %w", c.AggregateType(), c.AggregateId(), err)
+		return new(T), fmt.Errorf("failed to get the aggregate type for command (%T): %w", c, err)
+	}
+
+	// hydrate aggregate
+	aggregate, err := h.HydrateAggregate(ctx, aggregateType, c.AggregateId())
+	if err != nil {
+		return new(T), fmt.Errorf("failed to hydrate aggregate(%s#%s): %w", aggregateType, c.AggregateId(), err)
 	}
 
 	// check command validity for aggregate and retrieve result events
 	events, err := h.ApplyCommand(ctx, aggregate, c)
 	if err != nil {
-		return new(T), fmt.Errorf("command (%T) rejected on aggregate(%s#%s): %w", c, c.AggregateType(), c.AggregateId(), err)
+		return new(T), fmt.Errorf("command (%T) rejected on aggregate(%s#%s): %w", c, aggregateType, c.AggregateId(), err)
 	}
 
 	// nothing to apply, cache or persist
@@ -80,7 +96,7 @@ func (h *commandHandler[T]) HandleCommand(ctx context.Context, c Command[T]) (*T
 	// apply new events to aggregate
 	aggregate, err = h.ApplyEvents(ctx, aggregate, events...)
 	if err != nil {
-		return new(T), fmt.Errorf("failed to apply events to aggregate(%s#%s): %w", c.AggregateType(), c.AggregateId(), err)
+		return new(T), fmt.Errorf("failed to apply events to aggregate(%s#%s): %w", aggregateType, c.AggregateId(), err)
 	}
 
 	// update cache
@@ -89,7 +105,7 @@ func (h *commandHandler[T]) HandleCommand(ctx context.Context, c Command[T]) (*T
 	// persist and publish events
 	err = h.PersistEvents(ctx, events...)
 	if err != nil {
-		return new(T), fmt.Errorf("failed to persist and publish events for aggregate(%s#%s): %w", c.AggregateType(), c.AggregateId(), err)
+		return new(T), fmt.Errorf("failed to persist and publish events for aggregate(%s#%s): %w", aggregateType, c.AggregateId(), err)
 	}
 
 	// return aggregate
