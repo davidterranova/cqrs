@@ -5,19 +5,43 @@ import (
 	"fmt"
 
 	"github.com/davidterranova/cqrs/eventsourcing"
+	"github.com/davidterranova/cqrs/pg"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
 	"gorm.io/gorm"
 )
 
 type pgEventRepository struct {
-	db *gorm.DB
+	db     *gorm.DB
+	schema string
 }
 
-func NewPGEventRepository(db *gorm.DB) *pgEventRepository {
-	return &pgEventRepository{
-		db: db,
+// NewPGEventRepository returns a repository that reads and writes the tables of the given schema,
+// whatever the search_path of the connection. An empty schema means pg.DefaultSchema.
+// It returns an error wrapping pg.ErrInvalidSchemaName for a name that pg.ResolveSchema rejects.
+func NewPGEventRepository(db *gorm.DB, schema string) (*pgEventRepository, error) {
+	schema, err := pg.ResolveSchema(schema)
+	if err != nil {
+		return nil, err
 	}
+
+	return &pgEventRepository{
+		db:     db,
+		schema: schema,
+	}, nil
+}
+
+// inSchema runs fn in a transaction whose search_path is the schema of the repository,
+// so the unqualified table names resolve there. The setting lasts until the transaction ends
+// and does not leak to other users of the pooled connection.
+func (r pgEventRepository) inSchema(ctx context.Context, fn func(tx *gorm.DB) error) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SELECT set_config('search_path', ?, true)", r.schema).Error; err != nil {
+			return fmt.Errorf("select schema %q: %w", r.schema, err)
+		}
+
+		return fn(tx)
+	})
 }
 
 func (r pgEventRepository) Save(ctx context.Context, publishOutbox bool, events ...eventsourcing.EventInternal) error {
@@ -39,7 +63,7 @@ func (r pgEventRepository) Save(ctx context.Context, publishOutbox bool, events 
 		})
 	}
 
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	return r.inSchema(ctx, func(tx *gorm.DB) error {
 		err := tx.Create(pgEvents).Error
 		if err != nil {
 			return fmt.Errorf("failed to create events in event_store table: %w", err)
@@ -64,27 +88,27 @@ func (r pgEventRepository) Save(ctx context.Context, publishOutbox bool, events 
 
 func (r pgEventRepository) Get(ctx context.Context, filter eventsourcing.EventQuery) ([]eventsourcing.EventInternal, error) {
 	var pgEvents []pgEvent
-	query := r.db.WithContext(ctx).
-		Model(&pgEvent{}).
-		Scopes(
-			issuedByScope(filter.IssuedBy()),
-			eventTypeScope(filter.EventType()),
-			aggregateTypeScope(filter.AggregateType()),
-			aggregateIdScope(filter.AggregateId()),
-			upToVersionScope(filter.UpToVersion()),
-			publishedScope(filter.Published()),
-		)
+	err := r.inSchema(ctx, func(tx *gorm.DB) error {
+		query := tx.
+			Model(&pgEvent{}).
+			Scopes(
+				issuedByScope(filter.IssuedBy()),
+				eventTypeScope(filter.EventType()),
+				aggregateTypeScope(filter.AggregateType()),
+				aggregateIdScope(filter.AggregateId()),
+				upToVersionScope(filter.UpToVersion()),
+				publishedScope(filter.Published()),
+			)
 
-	if filter.Limit() != nil {
-		query = query.Limit(*filter.Limit())
-	}
-	if filter.GroupBy() != nil {
-		query = query.Group(*filter.GroupBy())
-	}
+		if filter.Limit() != nil {
+			query = query.Limit(*filter.Limit())
+		}
+		if filter.GroupBy() != nil {
+			query = query.Group(*filter.GroupBy())
+		}
 
-	err := query.
-		Find(&pgEvents).
-		Error
+		return query.Find(&pgEvents).Error
+	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to get events from event_store table: %w", err)
 	}
@@ -98,32 +122,41 @@ func (r pgEventRepository) Get(ctx context.Context, filter eventsourcing.EventQu
 }
 
 func (r pgEventRepository) GetUnpublished(ctx context.Context, aggregateType eventsourcing.AggregateType, batchSize int) ([]eventsourcing.EventInternal, error) {
-	var pgOutboxEntries []uuid.UUID
-	err := r.db.
-		WithContext(ctx).
-		Model(&pgEventOutbox{}).
-		Where("published = ?", false).
-		Where("aggregate_type = ?", aggregateType).
-		Group("event_id").
-		Order("aggregate_version ASC").
-		Limit(batchSize).
-		Pluck("event_id", &pgOutboxEntries).
-		Error
-	if err != nil {
-		return nil, fmt.Errorf("failed to load unpublished events from outbox: %w", err)
-	}
-
-	if len(pgOutboxEntries) == 0 {
-		return nil, nil
-	}
-
 	var unpublishedEvents []pgEvent
-	err = r.db.
-		WithContext(ctx).
-		Where("event_id IN ?", pgOutboxEntries).
-		Find(&unpublishedEvents).Error
+	err := r.inSchema(ctx, func(tx *gorm.DB) error {
+		var pgOutboxEntries []uuid.UUID
+		err := tx.
+			Model(&pgEventOutbox{}).
+			Where("published = ?", false).
+			Where("aggregate_type = ?", aggregateType).
+			Group("event_id").
+			Order("aggregate_version ASC").
+			Limit(batchSize).
+			Pluck("event_id", &pgOutboxEntries).
+			Error
+		if err != nil {
+			return fmt.Errorf("failed to load unpublished events from outbox: %w", err)
+		}
+
+		if len(pgOutboxEntries) == 0 {
+			return nil
+		}
+
+		err = tx.
+			Where("event_id IN ?", pgOutboxEntries).
+			Find(&unpublishedEvents).Error
+		if err != nil {
+			return fmt.Errorf("failed to load unpublished events: %w", err)
+		}
+
+		return nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to load unpublished events: %w", err)
+		return nil, err
+	}
+
+	if len(unpublishedEvents) == 0 {
+		return nil, nil
 	}
 
 	for _, event := range unpublishedEvents {
@@ -148,7 +181,7 @@ func (r pgEventRepository) MarkAs(ctx context.Context, asPublished bool, events 
 		eventIds = append(eventIds, event.EventId)
 	}
 
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	return r.inSchema(ctx, func(tx *gorm.DB) error {
 		return tx.Model(&pgEventOutbox{}).Where("event_id IN ?", eventIds).Update("published", asPublished).Error
 	})
 }

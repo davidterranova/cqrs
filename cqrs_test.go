@@ -180,7 +180,7 @@ func TestNewDefaultUserFactory(t *testing.T) {
 	issuer := eventsourcing.NewUUIDUser(uuid.New())
 	id := uuid.New()
 	_, err = stack.CommandHandler.HandleCommand(context.Background(), createCounter{
-		CommandBase: eventsourcing.NewCommandBase[counter](id, counterType, issuer),
+		CommandBase: eventsourcing.NewCommandBase[counter](id, issuer),
 	})
 	require.NoError(t, err)
 
@@ -368,7 +368,7 @@ func TestNewRunOnRunningPublisher(t *testing.T) {
 	assert.True(t, stack.Publisher.Running(), "the first loop is unaffected")
 
 	_, err = stack.CommandHandler.HandleCommand(ctx, createCounterWithTwoEvents{
-		CommandBase: eventsourcing.NewCommandBase[counter](uuid.New(), counterType, newUser()),
+		CommandBase: eventsourcing.NewCommandBase[counter](uuid.New(), newUser()),
 	})
 	require.NoError(t, err)
 

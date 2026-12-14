@@ -2,11 +2,11 @@ version: '3.9'
 
 services:
   db:
-    image: public.ecr.aws/docker/library/postgres:14.3
+    build:
+      context: .
+      dockerfile: Dockerfile.db
     restart: always
     env_file: .env.docker
-    volumes:
-      - ./pg/bootstrap:/docker-entrypoint-initdb.d
     command: [ "postgres", "-c", "log_statement=all" ]
     #ports:
     #  - 5435:5432
@@ -16,14 +16,16 @@ services:
       timeout: 1s
       retries: 10
 
+  # Applies the former, frozen migration files (schema eventstore, history in schema_migrations).
+  # Applications use pg.Setup instead; the integration tests then adopt this database.
   migrate:
-    image: migrate/migrate
+    build:
+      context: .
+      dockerfile: Dockerfile.migrate
     env_file: .env.docker
     depends_on:
       db:
         condition: service_healthy
-    volumes:
-      - ./pg/migrations:/pg/migrations
     command: ["-path", "/pg/migrations/", "-database", "${POSTGRES_CONN_STRING}", "up"]
 
   cqrs-test:
