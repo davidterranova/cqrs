@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 
-	"github.com/davidterranova/cqrs/eventsourcing"
 	"github.com/davidterranova/cqrs/readmodel"
 	"github.com/google/uuid"
 )
@@ -26,15 +25,9 @@ type inMemoryReadModel struct {
 	rm *readmodel.InMemoryReadModel[Group]
 }
 
-func NewInMemoryReadModel(eventStream eventsourcing.Subscriber[Group]) *inMemoryReadModel {
-	return &inMemoryReadModel{
-		rm: readmodel.NewInMemoryReadModel[Group](
-			eventStream,
-			NewGroup,
-			EvtTypeGroupCreated,
-			eventsourcing.EvtTypeNil, // Replace by the appropriate event type when the event is implemented
-		),
-	}
+// NewInMemoryReadModel wraps the read model built by cqrs.New
+func NewInMemoryReadModel(rm *readmodel.InMemoryReadModel[Group]) *inMemoryReadModel {
+	return &inMemoryReadModel{rm: rm}
 }
 
 func (l *inMemoryReadModel) Find(ctx context.Context, query GroupQuery) ([]*Group, error) {

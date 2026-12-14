@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/davidterranova/cqrs"
 	"github.com/davidterranova/cqrs/admin"
 	"github.com/davidterranova/cqrs/eventsourcing"
 	"github.com/davidterranova/cqrs/eventsourcing/eventrepository"
@@ -81,20 +82,27 @@ func (c createAndIncrement) Apply(*counter) ([]eventsourcing.Event[counter], err
 }
 
 func TestAppLoadAggregate(t *testing.T) {
-	repo := eventrepository.NewInMemoryEventRepository()
-	registry := eventsourcing.NewEventRegistry[counter]()
-	require.NoError(t, registry.Register(evtCreated, &created{}))
-	require.NoError(t, registry.Register(evtIncrBy, &incremented{}))
-	store := eventsourcing.NewEventStore[counter](repo, registry, newUser, true)
-	handler := eventsourcing.NewCommandHandler[counter](store, registry, newCounter, eventsourcing.CacheOption{Disabled: true})
+	stack, err := cqrs.New(context.Background(), cqrs.Config[counter]{
+		Repository:       eventrepository.NewInMemoryEventRepository(),
+		UserFactory:      newUser,
+		AggregateFactory: newCounter,
+		Events: []cqrs.EventRegistration[counter]{
+			{Type: evtCreated, Sample: &created{}},
+			{Type: evtIncrBy, Sample: &incremented{}},
+		},
+		Outbox:             true,
+		Cache:              eventsourcing.CacheOption{Disabled: true},
+		PublisherBatchSize: 10,
+	})
+	require.NoError(t, err)
 
 	id := uuid.New()
-	_, err := handler.HandleCommand(context.Background(), createAndIncrement{
+	_, err = stack.CommandHandler.HandleCommand(context.Background(), createAndIncrement{
 		CommandBase: eventsourcing.NewCommandBase[counter](id, aggType, newUser()),
 	})
 	require.NoError(t, err)
 
-	app, err := admin.NewApp[counter](repo, registry, newUser, aggType, newCounter)
+	app, err := admin.NewApp(stack)
 	require.NoError(t, err)
 
 	tests := []struct {
@@ -119,4 +127,10 @@ func TestAppLoadAggregate(t *testing.T) {
 			assert.Equal(t, tt.wantVersion, agg.AggregateVersion())
 		})
 	}
+}
+
+func TestNewApp(t *testing.T) {
+	_, err := admin.NewApp[counter](nil)
+
+	require.ErrorIs(t, err, eventsourcing.ErrInvalidConfig)
 }

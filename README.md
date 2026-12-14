@@ -52,8 +52,9 @@ applying the events: a new event id, the issue time (UTC), the aggregate type of
 the aggregate id and the issuer of the command, and the event type of the registration of the event's Go type.
 A command therefore returns events built from their payload only: embed `eventsourcing.EventBase[T]` by value,
 return pointers (`&EvtGroupNameSet{Name: name}`), and register the Go type under one event type.
-An event is registered in one call, `registry.Register(eventType, &EvtX{})`, that names the event type
-and a sample of the event's Go type (a pointer, no factory). `Register` returns an error wrapping
+An event is registered with its event type and a sample of the event's Go type (a pointer, no factory):
+`cqrs.EventRegistration{Type: eventType, Sample: &EvtX{}}` in the configuration of `cqrs.New` (see "Wiring"),
+or `registry.Register(eventType, &EvtX{})` when you wire by hand. `New` and `Register` return an error wrapping
 `ErrEventAlreadyRegistered` when the event type or the Go type is already registered, and one wrapping
 `ErrInvalidConfig` when the sample is not a pointer to a struct that embeds `EventBase` by value.
 A command that returns an unregistered event fails with `ErrUnknownEventType`.
@@ -64,13 +65,13 @@ const (
 	EvtTypeGroupNameSet eventsourcing.EventType = "group.name-set"
 )
 
-// RegisterEvents registers events so they can be hydrated from the event store
+// registrations lists the events so they can be hydrated from the event store
 // and so the command handler finds the event type of the events a command returns
-func RegisterEvents(registry eventsourcing.EventRegistry[Group]) error {
-	return errors.Join(
-		registry.Register(EvtTypeGroupCreated, &EvtGroupCreated{}),
-		registry.Register(EvtTypeGroupNameSet, &EvtGroupNameSet{}),
-	)
+func registrations() []cqrs.EventRegistration[Group] {
+	return []cqrs.EventRegistration[Group]{
+		{Type: EvtTypeGroupCreated, Sample: &EvtGroupCreated{}},
+		{Type: EvtTypeGroupNameSet, Sample: &EvtGroupNameSet{}},
+	}
 }
 
 // EvtGroupCreated is emitted when a group is created
@@ -200,15 +201,9 @@ type inMemoryReadModel struct {
 	rm *readmodel.InMemoryReadModel[Group]
 }
 
-func NewInMemoryReadModel(eventStream eventsourcing.Subscriber[Group]) *inMemoryReadModel {
-	return &inMemoryReadModel{
-		rm: readmodel.NewInMemoryReadModel[Group](
-			eventStream,
-			NewGroup,
-			EvtTypeGroupCreated,
-			eventsourcing.EvtTypeNil, // Replace by the appropriate event type when the event is implemented
-		),
-	}
+// NewInMemoryReadModel wraps the read model built by cqrs.New
+func NewInMemoryReadModel(rm *readmodel.InMemoryReadModel[Group]) *inMemoryReadModel {
+	return &inMemoryReadModel{rm: rm}
 }
 
 func (l *inMemoryReadModel) Find(ctx context.Context, query GroupQuery) ([]*Group, error) {
@@ -254,6 +249,17 @@ func (h ListHandler) List(ctx context.Context, issuedBy eventsourcing.User, quer
 ```
 
 ## Wiring
+
+`cqrs.New(ctx, cqrs.Config[T]{...})` builds, for one aggregate type, the event registry, the event store,
+the command handler, the event publisher and, when `ReadModel` is set, the in-memory read model.
+The aggregate type is taken from `T` (through `AggregateFactory`). The configuration takes the event repository,
+the user factory, the aggregate factory, the event registrations, the outbox switch, the cache options,
+the publisher batch size and backoff, an optional event stream (an in-memory one is created when there is none,
+with `EventStreamBuffer` as its buffer) and the created and deleted event types of the read model.
+An invalid configuration returns an error wrapping `eventsourcing.ErrInvalidConfig` that names the field.
+The publisher is not started: the application starts it (`go stack.Publisher.Run(ctx)`).
+The admin app is built from the result: `admin.NewApp(stack)`.
+The individual constructors stay exported for custom wiring.
 
 1. A minimal user (`user.go`)
 
@@ -308,28 +314,33 @@ func run(ctx context.Context, name string) (*Group, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	// write model: events are stored in memory, with an outbox to publish them
-	repository := eventrepository.NewInMemoryEventRepository()
-	registry := eventsourcing.NewEventRegistry[Group]()
-	if err := RegisterEvents(registry); err != nil {
-		return nil, fmt.Errorf("failed to register events: %w", err)
+	// one call wires the write model (events stored in memory, with an outbox to publish them)
+	// and the read model (fed from an in-memory event stream)
+	stack, err := cqrs.New(ctx, cqrs.Config[Group]{
+		Repository:         eventrepository.NewInMemoryEventRepository(),
+		UserFactory:        newUser,
+		AggregateFactory:   NewGroup,
+		Events:             registrations(),
+		Outbox:             true,
+		PublisherBatchSize: 10,
+		PublisherBackoff:   true,
+		EventStreamBuffer:  10,
+		ReadModel:          &cqrs.ReadModelConfig{Created: EvtTypeGroupCreated},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to wire the group stack: %w", err)
 	}
-	store := eventsourcing.NewEventStore[Group](repository, registry, newUser, true)
-	commandHandler := eventsourcing.NewCommandHandler[Group](store, registry, NewGroup, eventsourcing.CacheOption{})
-
-	// read model: it is fed from the event stream
-	stream := eventstream.NewInMemoryPubSub[Group](ctx, 10)
-	publisher := eventsourcing.NewEventStreamPublisher[Group](repository, registry, GroupAggregateType, newUser, stream, 10, true)
-	groups := NewInMemoryReadModel(stream)
 
 	issuer := newUser()
-	group, err := NewCreateHandler(commandHandler).Create(ctx, issuer, name)
+	group, err := NewCreateHandler(stack.CommandHandler).Create(ctx, issuer, name)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create group: %w", err)
 	}
 
 	// the publisher moves the stored events from the outbox to the stream
-	go publisher.Run(ctx)
+	go stack.Publisher.Run(ctx)
+
+	groups := NewInMemoryReadModel(stack.ReadModel)
 
 	return waitForGroup(ctx, NewListHandler(groups), issuer, group.AggregateId(), name)
 }

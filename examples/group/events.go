@@ -1,8 +1,7 @@
 package main
 
 import (
-	"errors"
-
+	"github.com/davidterranova/cqrs"
 	"github.com/davidterranova/cqrs/eventsourcing"
 )
 
@@ -11,13 +10,13 @@ const (
 	EvtTypeGroupNameSet eventsourcing.EventType = "group.name-set"
 )
 
-// RegisterEvents registers events so they can be hydrated from the event store
+// registrations lists the events so they can be hydrated from the event store
 // and so the command handler finds the event type of the events a command returns
-func RegisterEvents(registry eventsourcing.EventRegistry[Group]) error {
-	return errors.Join(
-		registry.Register(EvtTypeGroupCreated, &EvtGroupCreated{}),
-		registry.Register(EvtTypeGroupNameSet, &EvtGroupNameSet{}),
-	)
+func registrations() []cqrs.EventRegistration[Group] {
+	return []cqrs.EventRegistration[Group]{
+		{Type: EvtTypeGroupCreated, Sample: &EvtGroupCreated{}},
+		{Type: EvtTypeGroupNameSet, Sample: &EvtGroupNameSet{}},
+	}
 }
 
 // EvtGroupCreated is emitted when a group is created
