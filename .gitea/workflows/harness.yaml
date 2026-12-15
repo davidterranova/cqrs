@@ -28,15 +28,15 @@ jobs:
       FORGE_KIND: gitea
       FORGE_URL: ${{ github.server_url }}
       FORGE_REPO: ${{ github.repository }}
-      HARNESS_VERSION: v0.14.0
-      HARNESS_SHA256SUMS: 0f9c7fbe546ffd23f99f45fd1d641d28a92ecdc912c73016e30a6beefaf8a853   # the SHA-256 of the release's checksum file
+      HARNESS_VERSION: v0.14.1
+      HARNESS_SHA256SUMS: 08bc0074a410412d3fb13b66d18c03d9b8d5854699e0dc5f4ed8e8e3e580de7a   # the SHA-256 of the release's checksum file
       HARNESS_DOWNLOAD_URL: ${{ vars.HARNESS_DOWNLOAD_URL }}   # optional: a mirror of the releases
       FORGE_TOKEN: ${{ secrets.AI_BOT_TOKEN }}
     steps:
       - name: Install the harness
-        # Downloads the pinned release (and, for agents, the Claude Code CLI it pins), checks both
-        # against the checksums, and puts `harness` on the path. The download token, if you set one,
-        # is read-only and for this step alone: neither `harness dispatch` nor the agents get it.
+        # Downloads the pinned release, checks it against the checksums, and puts `harness` on the
+        # path. The download token, if you set one, is read-only and for this step alone: neither
+        # the engine's other commands nor the agents get it.
         env:
           HARNESS_DOWNLOAD_TOKEN: ${{ secrets.HARNESS_DOWNLOAD_TOKEN }}
         run: |
@@ -51,17 +51,29 @@ jobs:
           sh "$installer" "$HARNESS_VERSION"
       - name: Fetch the project config
         # Only .ai-harness/project.yaml is needed; workflows and agents come with the release. The
-        # bot's credentials go in a one-off header, never into the checkout.
+        # bot's credentials go in a one-off header, never into the checkout. A directory of this
+        # run's own: the runner may keep files between jobs.
         run: |
-          mkdir -p .ai-harness
-          harness clone --depth 1 /tmp/repo
-          cp /tmp/repo/.ai-harness/project.yaml .ai-harness/project.yaml
+          checkout="$(mktemp -d)"
+          echo "HARNESS_CHECKOUT=$checkout" >> "$GITHUB_ENV"
+          harness clone --depth 1 "$checkout"
       - name: Sync the ticket
         if: github.event_name == 'issues'
-        run: harness sync-issue --issue "${{ github.event.issue.number }}" --sender "${{ github.event.sender.login }}"
+        run: |
+          cd "$HARNESS_CHECKOUT"
+          harness sync-issue --issue "${{ github.event.issue.number }}" --sender "${{ github.event.sender.login }}"
       - name: Close the part a pull request implemented
         if: github.event_name == 'pull_request'
-        run: harness sync-pull --pull "${{ github.event.pull_request.number }}"
+        run: |
+          cd "$HARNESS_CHECKOUT"
+          harness sync-pull --pull "${{ github.event.pull_request.number }}"
       - name: Reconcile labels, boards and tickets
         if: github.event_name != 'issues' && github.event_name != 'pull_request'
-        run: harness reconcile
+        run: |
+          cd "$HARNESS_CHECKOUT"
+          harness reconcile
+      - name: Remove the checkout
+        # A runner that is not thrown away after the job keeps its files.
+        if: always()
+        run: |
+          if [ -n "${HARNESS_CHECKOUT:-}" ]; then rm -rf "$HARNESS_CHECKOUT"; fi
