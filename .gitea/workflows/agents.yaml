@@ -17,24 +17,43 @@ on:
 jobs:
   dispatch:
     if: github.event_name == 'issues' || github.event.sender.login != vars.HARNESS_BOT_LOGIN
-    # Agent runs build and test code: they go to the runners meant for it (see docs/onboarding.md),
-    # not to the Pi. The image is multi-arch since v0.9.0.
+    # Agent runs build and test code: they go to the runner (and container) that project.yaml's
+    # runners.agent names. The runner needs sh, curl, tar, git and sha256sum or shasum.
     runs-on: agent
     timeout-minutes: 55
-    container:
-      image: git.cbx95.kitesize.fr/ai-bot/harness-runner:v0.13.0-go
-      credentials:
-        username: ai-bot
-        password: ${{ secrets.AI_BOT_TOKEN }}
+    container: "golang:1.27-trixie"
     env:
       FORGE_KIND: gitea
       FORGE_URL: ${{ github.server_url }}
       FORGE_REPO: ${{ github.repository }}
       FORGE_TOKEN: ${{ secrets.AI_BOT_TOKEN }}
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      HARNESS_VERSION: v0.14.0
+      HARNESS_SHA256SUMS: 0f9c7fbe546ffd23f99f45fd1d641d28a92ecdc912c73016e30a6beefaf8a853   # the SHA-256 of the release's checksum file
+      HARNESS_DOWNLOAD_URL: ${{ vars.HARNESS_DOWNLOAD_URL }}   # optional: a mirror of the releases
       HARNESS_ALLOWED_USERS: ${{ vars.HARNESS_ALLOWED_USERS }}
       HARNESS_PAUSED: ${{ vars.HARNESS_PAUSED }}   # "true" stops every agent (kill switch)
     steps:
+      - name: Install the harness
+        # Downloads the pinned release (and, for agents, the Claude Code CLI it pins), checks both
+        # against the checksums, and puts `harness` on the path. The download token, if you set one,
+        # is read-only and for this step alone: neither `harness dispatch` nor the agents get it.
+        env:
+          HARNESS_DOWNLOAD_TOKEN: ${{ secrets.HARNESS_DOWNLOAD_TOKEN }}
+        run: |
+          base="${HARNESS_DOWNLOAD_URL:-https://git.cbx95.kitesize.fr/homelab/ai-harness/releases/download}"
+          installer="$(mktemp)"
+          if [ -n "${HARNESS_DOWNLOAD_TOKEN:-}" ]; then
+            printf 'header = "Authorization: token %s"\n' "$HARNESS_DOWNLOAD_TOKEN" |
+              curl -fsSL --retry 3 -K - -o "$installer" "${base%/}/$HARNESS_VERSION/install.sh"
+          else
+            curl -fsSL --retry 3 -o "$installer" "${base%/}/$HARNESS_VERSION/install.sh"
+          fi
+          sh "$installer" --claude "$HARNESS_VERSION"
+      - name: Set up the toolchain
+        # runners.agent.setup of project.yaml, before the checkout: it cannot read the repository.
+        run: |
+          curl -fsSL -o /tmp/golangci-lint-install.sh https://raw.githubusercontent.com/golangci/golangci-lint/v2.15.0/install.sh && sh /tmp/golangci-lint-install.sh -b "$(go env GOPATH)/bin" v2.15.0
       - name: Check out the repository
         # The bot's credentials go in a one-off header, never into .git/config where an agent could
         # read them.
