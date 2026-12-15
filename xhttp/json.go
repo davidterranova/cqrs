@@ -36,5 +36,5 @@ func WriteError(ctx context.Context, w http.ResponseWriter, status int, contextu
 }
 
 func Heartbeat(w http.ResponseWriter, r *http.Request) {
-	WriteObject(context.Background(), w, http.StatusOK, []byte(`{"status": "ok"}`))
+	WriteObject(context.Background(), w, http.StatusOK, map[string]string{"status": "ok"})
 }
