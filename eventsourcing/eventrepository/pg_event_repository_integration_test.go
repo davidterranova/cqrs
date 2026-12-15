@@ -23,10 +23,11 @@ func TestPGEventRepository(t *testing.T) {
 	ctx := context.Background()
 	db := testDB(t)
 
-	err := db.Exec("TRUNCATE TABLE events CASCADE;").Error
+	err := db.Exec("TRUNCATE TABLE eventstore.events CASCADE;").Error
 	require.NoError(t, err)
 
-	repo := eventrepository.NewPGEventRepository(db)
+	repo, err := eventrepository.NewPGEventRepository(db, "")
+	require.NoError(t, err)
 	log.Logger = log.Logger.Level(zerolog.InfoLevel)
 
 	unpublishedAggregateId := uuid.New()

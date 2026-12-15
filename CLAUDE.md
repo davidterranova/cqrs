@@ -22,14 +22,25 @@ Conventions for this repository. Usage and examples: [README.md](README.md); dia
 - `readmodel/`: generic in-memory read model and event handler.
 - `cqrs` (root package, `cqrs.go`, `config.go`): `cqrs.New(ctx, cqrs.Config[T])` wires one aggregate type
   (registry, store, command handler, publisher, optional in-memory read model). Its unit test is `cqrs_test.go`.
-- `pg/`: Postgres connection (`DBConfig`, `Open`), migrations (`pg/migrations`), docker bootstrap.
+- `pg/`: Postgres connection (`DBConfig`, `Open`), setup in code (`pg.Setup`, `CreateSchema`, `Migrations`:
+  schema creation, then the library migration set in a configurable schema, each set with its own history
+  table `schema_migrations_<key>`), docker bootstrap (`pg/bootstrap/`, copied into the `db` image).
+  - `pg/library/`: the schema-independent library migration files, exported as `pg.EventSourcingFS`.
+    Idempotent, so a database made by the former set adopts them (`libraryBaseline` looks at the tables).
+  - `pg/migrations/`: the former files, hard-coded to `eventstore`, frozen (never edit). Kept only because
+    the `migrate` service of `docker-compose.yml` applies them; `make test` thus also covers the upgrade.
 - `admin/`: admin app: `usecase/` plus an HTTP adapter (`adapters/http`, OpenAPI in `openapi/`).
-- `examples/`: the README program (`examples/group`, `package main`). It may import any package of this
-  module; nothing imports it. Its unit test runs it with the in-memory repository.
+- `examples/`: the README programs (`package main`). They may import any package of this
+  module; nothing imports them.
+  - `examples/group`: the in-memory program of "Write model", "Read model" and "Wiring". Its unit test runs it.
+  - `examples/service`: the program of "Integrating into an existing service" (Postgres in a custom schema, two
+    aggregate types over one repository, two admin APIs under distinct prefixes). Its integration test runs it
+    against the Postgres of `docker-compose.yml`.
 - `xhttp/`: HTTP server, JSON, query and CORS helpers. `xlogs/`: logger setup. `xstrings/`: string helpers.
 - Imports go one way: `admin` -> `cqrs`/`eventsourcing`/`xhttp`;
   `cqrs` -> `eventsourcing`/`eventsourcing/eventstream`/`readmodel`; `readmodel` -> `eventsourcing`;
-  `eventsourcing/*` subpackages -> `eventsourcing`; `pg` -> `xstrings`. `eventsourcing` imports no
+  `eventsourcing/*` subpackages -> `eventsourcing`; `eventsourcing/eventrepository` -> `pg` (schema name
+  check); `pg` -> `xstrings`. `eventsourcing` imports no
   other package of this module; the `x*` packages import none. No cycles, no upward imports.
 
 ## Logging
@@ -58,21 +69,26 @@ Conventions for this repository. Usage and examples: [README.md](README.md); dia
     (`readmodel/inmemory_readmodel_test.go`, `eventsourcing/eventrepository/inmemory_event_repository_test.go`).
   - `//go:build integration`: needs Postgres; file `*_integration_test.go`, external test package
     (`pg_event_repository_integration_test.go`).
-- Postgres comes from `docker-compose.yml` (`db`, `migrate`, `cqrs-test` services). `.env.docker` is
+- Postgres comes from `docker-compose.yml` (`db`, `migrate`, `cqrs-test` services). Their images are
+  built (`Dockerfile.db`, `Dockerfile.migrate`, `Dockerfile.test`) with the files they need copied in:
+  no bind mounts, because the Gitea job's Docker daemon cannot see the checkout. `.env.docker` is
   the in-network config (host `db:5432`) used by compose and the Makefile. `.env` points at
   `127.0.0.1:5435`: uncomment the `ports` mapping of `db` in `docker-compose.yml`, then
-  `docker compose up db -d && docker compose run migrate`, and run integration tests with the
+  `docker compose up --build -d db && docker compose run --build migrate`, and run integration tests with the
   `.env` variables exported (the test falls back to that same URL if they are unset).
 
 ## Checks
 
 - `make test-unit`: `go test ./... --cover -count=1 --tags=unit`; no Docker. Run by `.github/workflows/unit-test.yml`.
 - `make test`: starts Postgres, migrates, runs unit and integration tests in Docker, tears down.
-  Needs Docker; not run by CI. Override with `TEST_TAGS=unit` or `TEST_VERBOSE=-v`.
+  Needs Docker. Run by `integration-test.yml`, in `.gitea/workflows/` and `.github/workflows/`.
+  Override with `TEST_TAGS=unit` or `TEST_VERBOSE=-v`.
 - Lint: `golangci-lint run --timeout 3m` with `.golangci.yml` (v2 format; enables `cyclop`, `dupl`,
   `errorlint`, `funlen`, `gochecknoglobals`, `goconst`, `gocritic`, `gocyclo`, `gosec`). No Makefile
   target; run by `.github/workflows/lint.yml`. Format with `gofmt`.
-- `.gitea/workflows/` only holds the ai-harness sync and a JSON syntax check (`*.json`, `*.json.tpl`).
+- Gitea ignores `.github/workflows/` while `.gitea/workflows/` exists, so a job meant to run on Gitea
+  goes in `.gitea/workflows/`. It holds the ai-harness sync, a JSON syntax check (`*.json`, `*.json.tpl`)
+  and the integration tests.
 
 ## Docs
 

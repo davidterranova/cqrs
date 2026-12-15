@@ -9,8 +9,6 @@ import (
 type Command[T Aggregate] interface {
 	// AggregateId returns the id of the aggregate on which the command should be applied
 	AggregateId() uuid.UUID
-	// AggregateType returns the type of the aggregate on which the command should be applied
-	AggregateType() AggregateType
 	// CreatedAt returns the time at which the command was created
 	CreatedAt() time.Time
 	// IssuedBy returns the user who issued the command
@@ -21,27 +19,23 @@ type Command[T Aggregate] interface {
 }
 
 type CommandBase[T Aggregate] struct {
-	BCAggregateId   uuid.UUID     `validate:"required"`
-	BCAggregateType AggregateType `validate:"required"`
-	BCCreatedAt     time.Time     `validate:"required"`
-	BCIssuedBy      User          `validate:"required"`
+	BCAggregateId uuid.UUID `validate:"required"`
+	BCCreatedAt   time.Time `validate:"required"`
+	BCIssuedBy    User      `validate:"required"`
 }
 
-func NewCommandBase[T Aggregate](aggregateId uuid.UUID, aggregateType AggregateType, issuedBy User) CommandBase[T] {
+// NewCommandBase builds the base of a command on an aggregate.
+// The aggregate type is the one of T: the command handler takes it from its aggregate factory.
+func NewCommandBase[T Aggregate](aggregateId uuid.UUID, issuedBy User) CommandBase[T] {
 	return CommandBase[T]{
-		BCAggregateId:   aggregateId,
-		BCAggregateType: aggregateType,
-		BCIssuedBy:      issuedBy,
-		BCCreatedAt:     time.Now().UTC(),
+		BCAggregateId: aggregateId,
+		BCIssuedBy:    issuedBy,
+		BCCreatedAt:   time.Now().UTC(),
 	}
 }
 
 func (c CommandBase[T]) AggregateId() uuid.UUID {
 	return c.BCAggregateId
-}
-
-func (c CommandBase[T]) AggregateType() AggregateType {
-	return c.BCAggregateType
 }
 
 func (c CommandBase[T]) CreatedAt() time.Time {

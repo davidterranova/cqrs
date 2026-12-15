@@ -68,7 +68,7 @@ func fromEventInternal[T Aggregate](internalEvent EventInternal, registry EventR
 	issuedBy := userFactory()
 	err := issuedBy.FromString(internalEvent.EventIssuedBy)
 	if err != nil {
-		return nil, fmt.Errorf("failed to unmarshal user: %w", err)
+		return nil, fmt.Errorf("failed to unmarshal user of event %s (%s): %w", internalEvent.EventId, internalEvent.EventType, err)
 	}
 
 	return registry.Hydrate(

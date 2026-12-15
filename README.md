@@ -147,9 +147,8 @@ func (h CreateHandler) Create(ctx context.Context, issuer eventsourcing.User, na
 		ctx,
 		cmdCreate{
 			CommandBase: eventsourcing.NewCommandBase[Group](
-				uuid.New(),         // new aggregate id
-				GroupAggregateType, // aggregate type
-				issuer,             // tracking who did create that group
+				uuid.New(), // new aggregate id
+				issuer,     // tracking who did create that group
 			),
 			Name: name,
 		},
@@ -253,48 +252,22 @@ func (h ListHandler) List(ctx context.Context, issuedBy eventsourcing.User, quer
 `cqrs.New(ctx, cqrs.Config[T]{...})` builds, for one aggregate type, the event registry, the event store,
 the command handler, the event publisher and, when `ReadModel` is set, the in-memory read model.
 The aggregate type is taken from `T` (through `AggregateFactory`). The configuration takes the event repository,
-the user factory, the aggregate factory, the event registrations, the outbox switch, the cache options,
+an optional user factory, the aggregate factory, the event registrations, the outbox switch, the cache options,
 the publisher batch size and backoff, an optional event stream (an in-memory one is created when there is none,
 with `EventStreamBuffer` as its buffer) and the created and deleted event types of the read model.
 An invalid configuration returns an error wrapping `eventsourcing.ErrInvalidConfig` that names the field.
-The publisher is not started: the application starts it (`go stack.Publisher.Run(ctx)`).
+With `Outbox`, `cqrs.New` starts the publisher, which runs until `ctx` is done; without `Outbox` it starts none.
+Set `ManualPublisher: true` to keep it stopped and start it yourself (`go stack.Publisher.Run(ctx)`).
+A publisher runs one loop at a time: `Run` on a running publisher returns at once and logs an error.
 The admin app is built from the result: `admin.NewApp(stack)`.
 The individual constructors stay exported for custom wiring.
 
-1. A minimal user (`user.go`)
+The users come from `eventsourcing.UUIDUser`, a user identified by a UUID and stored as its canonical text
+(`eventsourcing.NewUUIDUser(id)`, `eventsourcing.UUIDUserFactory`). When `UserFactory` is not set, `cqrs.New` uses
+`eventsourcing.UUIDUserFactory`; loading events whose issuer is not a UUID then fails, and the application must set its
+own `UserFactory`. Applications that need more attributes implement `eventsourcing.User` themselves.
 
-```go
-// user is a minimal eventsourcing.User
-type user struct {
-	id uuid.UUID
-}
-
-func newUser() eventsourcing.User {
-	return &user{id: uuid.New()}
-}
-
-func (u *user) Id() uuid.UUID {
-	return u.id
-}
-
-// String is how the user is stored with the events
-func (u *user) String() string {
-	return u.id.String()
-}
-
-// FromString restores the user from what String returned
-func (u *user) FromString(s string) error {
-	id, err := uuid.Parse(s)
-	if err != nil {
-		return fmt.Errorf("invalid user id: %w", err)
-	}
-	u.id = id
-
-	return nil
-}
-```
-
-2. Wire the write model and the read model, create a group and read it back (`main.go`)
+Wire the write model and the read model, create a group and read it back (`main.go`)
 
 ```go
 func main() {
@@ -315,10 +288,10 @@ func run(ctx context.Context, name string) (*Group, error) {
 	defer cancel()
 
 	// one call wires the write model (events stored in memory, with an outbox to publish them)
-	// and the read model (fed from an in-memory event stream)
+	// and the read model (fed from an in-memory event stream); with the outbox, New also starts the publisher,
+	// which moves the stored events from the outbox to the stream until ctx is done
 	stack, err := cqrs.New(ctx, cqrs.Config[Group]{
 		Repository:         eventrepository.NewInMemoryEventRepository(),
-		UserFactory:        newUser,
 		AggregateFactory:   NewGroup,
 		Events:             registrations(),
 		Outbox:             true,
@@ -331,14 +304,11 @@ func run(ctx context.Context, name string) (*Group, error) {
 		return nil, fmt.Errorf("failed to wire the group stack: %w", err)
 	}
 
-	issuer := newUser()
+	issuer := eventsourcing.UUIDUserFactory()
 	group, err := NewCreateHandler(stack.CommandHandler).Create(ctx, issuer, name)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create group: %w", err)
 	}
-
-	// the publisher moves the stored events from the outbox to the stream
-	go stack.Publisher.Run(ctx)
 
 	groups := NewInMemoryReadModel(stack.ReadModel)
 
@@ -366,6 +336,327 @@ func waitForGroup(ctx context.Context, list ListHandler, issuer eventsourcing.Us
 		case <-ticker.C:
 		}
 	}
+}
+```
+
+## Integrating into an existing service
+
+The program in [examples/service](./examples/service) adds the library to a service that already has a Postgres
+database: two aggregate types (`Book` and `Member`) share one repository, on a schema of their own, and their admin
+APIs are served by one router. As above, each code block is the content of one file, without its `package` and
+`import` lines. Run it with `POSTGRES_NAME` and `POSTGRES_CONN_STRING` set (`go run ./examples/service`).
+Its integration test (`go test --tags=integration ./examples/service`) runs it against the Postgres of
+`docker-compose.yml`.
+
+### Postgres setup
+
+`pg.Setup(ctx, cfg, schema)` creates the schema when it is missing, then applies the library migrations in it.
+Each migration set keeps its history in its own table, `schema_migrations_<key>` (`schema_migrations_eventsourcing`
+for the library), in that schema: it does not touch the `schema_migrations` table of your own migration tool.
+An empty schema name means `pg.DefaultSchema` (`eventstore`); a name must be a lowercase identifier, else the error
+wraps `pg.ErrInvalidSchemaName`. It is safe to call at every start, and from several instances at once.
+`eventrepository.NewPGEventRepository(db, schema)` then reads and writes the tables of that schema, whatever the
+`search_path` of the connection. Give it the same schema as `pg.Setup`.
+
+If you would rather not let the library set up the database, the manual alternatives are:
+
+- **Create the schema yourself**: `pg.CreateSchema(ctx, cfg, schema)` does it from code (it leaves an existing schema
+  alone, so the role needs no `CREATE` privilege then), or run `CREATE SCHEMA` in your own tooling, and apply the
+  migrations with `pg.NewMigrations().Migrate(ctx, cfg, schema)`, which needs the schema to exist.
+- **Apply the migration files with your own tool**: they are exported as `pg.EventSourcingFS` (the `library`
+  directory). They are schema independent: they create the tables in the first schema of the `search_path` of the
+  session that applies them, so set the `search_path` to your schema.
+- **Start the publisher yourself**: set `ManualPublisher: true` in the configuration of `cqrs.New`, then run
+  `go stack.Publisher.Run(ctx)` where you want it to run (see "Wiring").
+
+### Several aggregate types
+
+`cqrs.New` wires one aggregate type. Call it once per type, with the same repository: the events of every type
+go to the same tables, and each publisher reads only the outbox entries of its own aggregate type.
+
+`PublisherBackoff` false makes the publisher poll the database with no pause between two reads, which keeps a
+core and the database busy while there is nothing to publish. Set it to true outside of tests.
+
+The aggregate of a book (`book.go`)
+
+```go
+const (
+	BookAggregateType  eventsourcing.AggregateType = "book"
+	EvtTypeBookCreated eventsourcing.EventType     = "book.created"
+)
+
+// Book is the first aggregate of the service
+type Book struct {
+	*eventsourcing.AggregateBase[Book]
+
+	title string
+}
+
+func NewBook() *Book {
+	return &Book{
+		AggregateBase: eventsourcing.NewAggregateBase[Book](uuid.Nil, 0),
+	}
+}
+
+func (b Book) AggregateType() eventsourcing.AggregateType {
+	return BookAggregateType
+}
+
+func (b Book) Title() string {
+	return b.title
+}
+
+// EvtBookCreated is emitted when a book is created
+type EvtBookCreated struct {
+	eventsourcing.EventBase[Book]
+	Title string
+}
+
+func (e EvtBookCreated) Apply(b *Book) error {
+	b.Init(e)
+	b.title = e.Title
+
+	return nil
+}
+
+func bookEvents() []cqrs.EventRegistration[Book] {
+	return []cqrs.EventRegistration[Book]{
+		{Type: EvtTypeBookCreated, Sample: &EvtBookCreated{}},
+	}
+}
+
+// cmdCreateBook is the command to create a book
+type cmdCreateBook struct {
+	eventsourcing.CommandBase[Book]
+	Title string
+}
+
+func (c cmdCreateBook) Apply(aggregate *Book) ([]eventsourcing.Event[Book], error) {
+	return []eventsourcing.Event[Book]{&EvtBookCreated{Title: c.Title}}, nil
+}
+
+func createBook(ctx context.Context, handler eventsourcing.CommandHandler[Book], issuer eventsourcing.User, title string) (*Book, error) {
+	if title == "" {
+		return nil, errors.New("create book: title is required")
+	}
+
+	return handler.HandleCommand(ctx, cmdCreateBook{
+		CommandBase: eventsourcing.NewCommandBase[Book](uuid.New(), issuer),
+		Title:       title,
+	})
+}
+```
+
+The aggregate of a member (`member.go`)
+
+```go
+const (
+	MemberAggregateType  eventsourcing.AggregateType = "member"
+	EvtTypeMemberCreated eventsourcing.EventType     = "member.created"
+)
+
+// Member is the second aggregate of the service
+type Member struct {
+	*eventsourcing.AggregateBase[Member]
+
+	name  string
+	email string
+}
+
+func NewMember() *Member {
+	return &Member{
+		AggregateBase: eventsourcing.NewAggregateBase[Member](uuid.Nil, 0),
+	}
+}
+
+func (m Member) AggregateType() eventsourcing.AggregateType {
+	return MemberAggregateType
+}
+
+func (m Member) Name() string {
+	return m.name
+}
+
+func (m Member) Email() string {
+	return m.email
+}
+
+// EvtMemberCreated is emitted when a member is created
+type EvtMemberCreated struct {
+	eventsourcing.EventBase[Member]
+	Name  string
+	Email string
+}
+
+func (e EvtMemberCreated) Apply(m *Member) error {
+	m.Init(e)
+	m.name = e.Name
+	m.email = e.Email
+
+	return nil
+}
+
+func memberEvents() []cqrs.EventRegistration[Member] {
+	return []cqrs.EventRegistration[Member]{
+		{Type: EvtTypeMemberCreated, Sample: &EvtMemberCreated{}},
+	}
+}
+
+// cmdCreateMember is the command to create a member
+type cmdCreateMember struct {
+	eventsourcing.CommandBase[Member]
+	Name  string
+	Email string
+}
+
+func (c cmdCreateMember) Apply(aggregate *Member) ([]eventsourcing.Event[Member], error) {
+	return []eventsourcing.Event[Member]{&EvtMemberCreated{Name: c.Name, Email: c.Email}}, nil
+}
+
+func createMember(ctx context.Context, handler eventsourcing.CommandHandler[Member], issuer eventsourcing.User, name, email string) (*Member, error) {
+	if name == "" || email == "" {
+		return nil, errors.New("create member: name and email are required")
+	}
+
+	return handler.HandleCommand(ctx, cmdCreateMember{
+		CommandBase: eventsourcing.NewCommandBase[Member](uuid.New(), issuer),
+		Name:        name,
+		Email:       email,
+	})
+}
+```
+
+### Admin APIs on one router
+
+`adminhttp.New(router, app)` registers `/v1/aggregates/{aggregate_id}`, `/v1/aggregates/{aggregate_id}:republish`
+and `/v1/events` on the router for one aggregate type, with paths that cannot be changed.
+**Do not mount two admin APIs on the same router without a prefix**: the second registers the same paths, gorilla/mux
+serves the first match, so every request reaches the first aggregate type and the second API is unreachable.
+Give each its own prefix, with a subrouter (`root.PathPrefix("/books").Subrouter()`). The paths of
+[`events.v1.oas.yaml`](./admin/adapters/http/openapi/events.v1.oas.yaml) are relative to that prefix:
+`GET /books/v1/events` and `GET /members/v1/events`.
+
+`/v1/events` lists the events of every aggregate type in the repository, whichever API it is called on, unless it is
+filtered: pass `aggregate_type=book` to get the events of the books only.
+
+The wiring, the admin routers and the program (`main.go`)
+
+```go
+// schema is the Postgres schema that holds the tables of the library, next to the tables of the service
+const schema = "library"
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := serve(ctx)
+	stop()
+	if err != nil {
+		log.Fatal().Err(err).Msg("service failed")
+	}
+}
+
+func serve(ctx context.Context) error {
+	// POSTGRES_NAME and POSTGRES_CONN_STRING: the connection string is a secret, it is never logged
+	var cfg pg.DBConfig
+	if err := envconfig.Process("POSTGRES", &cfg); err != nil {
+		return fmt.Errorf("failed to read the database configuration: %w", err)
+	}
+
+	svc, err := run(ctx, cfg, schema)
+	if err != nil {
+		return err
+	}
+
+	issuer := eventsourcing.UUIDUserFactory()
+	if _, err := createBook(ctx, svc.books.CommandHandler, issuer, "Dune"); err != nil {
+		return fmt.Errorf("failed to create book: %w", err)
+	}
+	if _, err := createMember(ctx, svc.members.CommandHandler, issuer, "Ada", "ada@example.com"); err != nil {
+		return fmt.Errorf("failed to create member: %w", err)
+	}
+
+	// GET /books/v1/events lists the events of the books, GET /members/v1/events those of the members
+	return xhttp.NewServer(svc.router, xhttp.HTTPConfig{Port: 8080}).Serve(ctx)
+}
+
+// service is the wiring of the two aggregate types
+type service struct {
+	books   *cqrs.Stack[Book]
+	members *cqrs.Stack[Member]
+	router  *mux.Router
+}
+
+// run sets up Postgres in the given schema, wires the two aggregate types over one repository
+// and mounts their admin APIs on one router. The publishers run until ctx is done.
+func run(ctx context.Context, cfg pg.DBConfig, schema string) (*service, error) {
+	// creates the schema when it is missing, then applies the library migrations in it
+	if err := pg.Setup(ctx, cfg, schema); err != nil {
+		return nil, fmt.Errorf("failed to set up postgres: %w", err)
+	}
+
+	db, err := pg.Open(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open postgres: %w", err)
+	}
+
+	// one repository, on that schema, shared by both aggregate types
+	repo, err := eventrepository.NewPGEventRepository(db, schema)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create the event repository: %w", err)
+	}
+
+	// one cqrs.New call per aggregate type; each publisher only reads the outbox entries of its own type.
+	// With PublisherBackoff false the publisher would poll the database with no pause.
+	books, err := cqrs.New(ctx, cqrs.Config[Book]{
+		Repository:         repo,
+		AggregateFactory:   NewBook,
+		Events:             bookEvents(),
+		Outbox:             true,
+		PublisherBatchSize: 10,
+		PublisherBackoff:   true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to wire the book stack: %w", err)
+	}
+
+	members, err := cqrs.New(ctx, cqrs.Config[Member]{
+		Repository:         repo,
+		AggregateFactory:   NewMember,
+		Events:             memberEvents(),
+		Outbox:             true,
+		PublisherBatchSize: 10,
+		PublisherBackoff:   true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to wire the member stack: %w", err)
+	}
+
+	router, err := adminRouter(books, members)
+	if err != nil {
+		return nil, err
+	}
+
+	return &service{books: books, members: members, router: router}, nil
+}
+
+// adminRouter mounts the admin API of each aggregate type under its own prefix.
+// The routes of the adapter are fixed (/v1/events, ..): on the same router the second API would
+// never be reached, since the first registered route wins.
+func adminRouter(books *cqrs.Stack[Book], members *cqrs.Stack[Member]) (*mux.Router, error) {
+	bookApp, err := admin.NewApp(books)
+	if err != nil {
+		return nil, fmt.Errorf("failed to build the book admin app: %w", err)
+	}
+
+	memberApp, err := admin.NewApp(members)
+	if err != nil {
+		return nil, fmt.Errorf("failed to build the member admin app: %w", err)
+	}
+
+	root := mux.NewRouter()
+	adminhttp.New(root.PathPrefix("/books").Subrouter(), bookApp)
+	adminhttp.New(root.PathPrefix("/members").Subrouter(), memberApp)
+
+	return root, nil
 }
 ```
 

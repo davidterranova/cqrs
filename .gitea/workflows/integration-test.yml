@@ -1,0 +1,16 @@
+name: Integration test
+on:
+  push:
+    branches:
+      - "*"
+  pull_request:
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+      - name: Integration test
+        # Starts Postgres, applies pg/migrations, runs unit and integration tests in Docker.
+        # Needs Docker and Docker Compose on the runner. Same job as .github/workflows/integration-test.yml:
+        # Gitea ignores .github/workflows while .gitea/workflows exists.
+        run: make test TEST_VERBOSE=-v
