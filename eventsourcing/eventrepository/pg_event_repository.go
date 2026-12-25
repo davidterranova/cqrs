@@ -2,13 +2,22 @@ package eventrepository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/davidterranova/cqrs/eventsourcing"
 	"github.com/davidterranova/cqrs/pg"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/rs/zerolog/log"
 	"gorm.io/gorm"
+)
+
+const (
+	// uniqueViolation is the Postgres error code of a broken unique constraint.
+	uniqueViolation = "23505"
+	// versionConstraint keeps one event per version of an aggregate, see the library migrations.
+	versionConstraint = "events_aggregate_version_key"
 )
 
 type pgEventRepository struct {
@@ -65,6 +74,9 @@ func (r pgEventRepository) Save(ctx context.Context, publishOutbox bool, events 
 
 	return r.inSchema(ctx, func(tx *gorm.DB) error {
 		err := tx.Create(pgEvents).Error
+		if isVersionConflict(err) {
+			return fmt.Errorf("%w: %w", eventsourcing.ErrVersionConflict, err)
+		}
 		if err != nil {
 			return fmt.Errorf("failed to create events in event_store table: %w", err)
 		}
@@ -84,6 +96,12 @@ func (r pgEventRepository) Save(ctx context.Context, publishOutbox bool, events 
 
 		return nil
 	})
+}
+
+func isVersionConflict(err error) bool {
+	var pgErr *pgconn.PgError
+
+	return errors.As(err, &pgErr) && pgErr.Code == uniqueViolation && pgErr.ConstraintName == versionConstraint
 }
 
 func (r pgEventRepository) Get(ctx context.Context, filter eventsourcing.EventQuery) ([]eventsourcing.EventInternal, error) {

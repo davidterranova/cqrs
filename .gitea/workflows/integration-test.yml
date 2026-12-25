@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v3
       - name: Integration test
-        # Starts Postgres, applies pg/migrations, runs unit and integration tests in Docker.
+        # Starts Postgres, runs unit and integration tests in Docker.
         # Needs Docker and Docker Compose on the runner. Same test as .github/workflows/integration-test.yml:
         # Gitea ignores .github/workflows while .gitea/workflows exists.
         run: make test TEST_VERBOSE=-v

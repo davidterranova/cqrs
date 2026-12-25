@@ -10,9 +10,9 @@ Conventions for this repository. Usage and examples: [README.md](README.md); dia
   `xstrings` and `admin` (the README examples must keep compiling against it).
   The README code blocks are the files of `examples/group`; keep them identical.
   Nothing is `internal/`, so treat exported names, signatures, event JSON shape and the
-  `pg/migrations` schema as API.
-- Breaking changes: avoid them. If unavoidable, call it out in the PR description. Never edit an
-  existing migration; add a new numbered `.up.sql`/`.down.sql` pair.
+  `pg/library` schema as API.
+- Breaking changes are allowed while the library has no users: call them out in the PR description. Once it has
+  users, never edit an existing migration; add a new numbered `.up.sql`/`.down.sql` pair.
 
 ## Layout and import direction
 
@@ -26,9 +26,6 @@ Conventions for this repository. Usage and examples: [README.md](README.md); dia
   schema creation, then the library migration set in a configurable schema, each set with its own history
   table `schema_migrations_<key>`), docker bootstrap (`pg/bootstrap/`, copied into the `db` image).
   - `pg/library/`: the schema-independent library migration files, exported as `pg.EventSourcingFS`.
-    Idempotent, so a database made by the former set adopts them (`libraryBaseline` looks at the tables).
-  - `pg/migrations/`: the former files, hard-coded to `eventstore`, frozen (never edit). Kept only because
-    the `migrate` service of `docker-compose.yml` applies them; `make test` thus also covers the upgrade.
 - `admin/`: admin app: `usecase/` plus an HTTP adapter (`adapters/http`, OpenAPI in `openapi/`).
 - `examples/`: the README programs (`package main`). They may import any package of this
   module; nothing imports them.
@@ -69,18 +66,18 @@ Conventions for this repository. Usage and examples: [README.md](README.md); dia
     (`readmodel/inmemory_readmodel_test.go`, `eventsourcing/eventrepository/inmemory_event_repository_test.go`).
   - `//go:build integration`: needs Postgres; file `*_integration_test.go`, external test package
     (`pg_event_repository_integration_test.go`).
-- Postgres comes from `docker-compose.yml` (`db`, `migrate`, `cqrs-test` services). Their images are
-  built (`Dockerfile.db`, `Dockerfile.migrate`, `Dockerfile.test`) with the files they need copied in:
+- Postgres comes from `docker-compose.yml` (`db`, `cqrs-test` services). Their images are
+  built (`Dockerfile.db`, `Dockerfile.test`) with the files they need copied in:
   no bind mounts, because the Gitea job's Docker daemon cannot see the checkout. `.env.docker` is
   the in-network config (host `db:5432`) used by compose and the Makefile. `.env` points at
   `127.0.0.1:5435`: uncomment the `ports` mapping of `db` in `docker-compose.yml`, then
-  `docker compose up --build -d db && docker compose run --build migrate`, and run integration tests with the
+  `docker compose up --build -d db`, and run integration tests with the
   `.env` variables exported (the test falls back to that same URL if they are unset).
 
 ## Checks
 
 - `make test-unit`: `go test ./... --cover -count=1 --tags=unit`; no Docker. Run by `.github/workflows/unit-test.yml`.
-- `make test`: starts Postgres, migrates, runs unit and integration tests in Docker, tears down.
+- `make test`: starts Postgres, runs unit and integration tests in Docker, tears down.
   Needs Docker. Run by `integration-test.yml`, in `.gitea/workflows/` and `.github/workflows/`.
   Override with `TEST_TAGS=unit` or `TEST_VERBOSE=-v`.
 - Lint: `golangci-lint run --timeout 3m --build-tags=unit` with `.golangci.yml` (v2 format; enables `cyclop`, `dupl`,

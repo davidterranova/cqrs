@@ -8,7 +8,6 @@ import (
 	"embed"
 	"fmt"
 	"net/url"
-	"os"
 	"sync"
 	"testing"
 
@@ -128,31 +127,6 @@ func TestSetupLeavesTheApplicationHistoryAlone(t *testing.T) {
 	assert.Equal(t, 1, countRows(t, db, "orders", "schema_migrations"))
 	assert.Equal(t, 7, historyVersion(t, db, "orders", "schema_migrations"))
 	assert.True(t, tableExists(t, db, "orders", "events"))
-}
-
-func TestSetupUpgradesADatabaseOfThePreviousVersion(t *testing.T) {
-	ctx := context.Background()
-	cfg, db := newDatabase(t, nil)
-	applyFormerMigrations(t, db)
-
-	eventID := uuid.New()
-	_, err := db.Exec(`INSERT INTO eventstore.events
-		(event_id, event_type, event_issued_by, event_issued_at, aggregate_id, aggregate_type, aggregate_version, event_data)
-		VALUES ($1, 'created', 'me', now(), $2, 'test', 0, '{}')`, eventID, uuid.New())
-	require.NoError(t, err)
-
-	require.NoError(t, pg.Setup(ctx, cfg, ""))
-
-	assert.Equal(t, 1, countRows(t, db, "eventstore", "events"))
-	assert.Equal(t, 2, historyVersion(t, db, "eventstore", libraryHistory))
-	assert.Equal(t, 2, historyVersion(t, db, "eventstore", "schema_migrations"), "the former history is not touched")
-
-	repo, err := eventrepository.NewPGEventRepository(openGorm(t, cfg, "public"), "")
-	require.NoError(t, err)
-	events, err := repo.Get(ctx, eventsourcing.NewEventQuery())
-	require.NoError(t, err)
-	require.Len(t, events, 1)
-	assert.Equal(t, eventID, events[0].EventId)
 }
 
 func TestSetupConcurrently(t *testing.T) {
@@ -379,31 +353,6 @@ func openGorm(t *testing.T, cfg pg.DBConfig, searchPath string) *gorm.DB {
 	})
 
 	return db
-}
-
-// applyFormerMigrations sets up a database the way the previous version did:
-// the files of pg/migrations with search_path=eventstore, history in schema_migrations.
-func applyFormerMigrations(t *testing.T, db *sql.DB) {
-	t.Helper()
-
-	ctx := context.Background()
-	conn, err := db.Conn(ctx)
-	require.NoError(t, err)
-	defer conn.Close()
-
-	_, err = conn.ExecContext(ctx, `CREATE SCHEMA eventstore; SET search_path TO eventstore`)
-	require.NoError(t, err)
-
-	for _, file := range []string{"migrations/000001_create_event_store.up.sql", "migrations/000002_events_outbox.up.sql"} {
-		body, err := os.ReadFile(file)
-		require.NoError(t, err)
-		_, err = conn.ExecContext(ctx, string(body))
-		require.NoError(t, err, file)
-	}
-
-	_, err = conn.ExecContext(ctx, `CREATE TABLE schema_migrations (version bigint NOT NULL PRIMARY KEY, dirty boolean NOT NULL);
-		INSERT INTO schema_migrations VALUES (2, false)`)
-	require.NoError(t, err)
 }
 
 func schemaExists(t *testing.T, db *sql.DB, schema string) bool {
