@@ -12,7 +12,6 @@ test-unit:
 test:
 	docker compose down
 	docker compose up --build -d db
-	docker compose run --build migrate
 	docker compose run --no-deps --build cqrs-test go test $(TEST_VERBOSE) ./... --cover -count=1 --tags=$(TEST_TAGS)
 	docker compose down
 

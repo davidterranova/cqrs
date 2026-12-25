@@ -16,18 +16,6 @@ services:
       timeout: 1s
       retries: 10
 
-  # Applies the former, frozen migration files (schema eventstore, history in schema_migrations).
-  # Applications use pg.Setup instead; the integration tests then adopt this database.
-  migrate:
-    build:
-      context: .
-      dockerfile: Dockerfile.migrate
-    env_file: .env.docker
-    depends_on:
-      db:
-        condition: service_healthy
-    command: ["-path", "/pg/migrations/", "-database", "${POSTGRES_CONN_STRING}", "up"]
-
   cqrs-test:
     build: 
       context: .

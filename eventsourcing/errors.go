@@ -10,4 +10,7 @@ var (
 	ErrEventAlreadyRegistered = errors.New("event already registered")
 	ErrInvalidConfig          = errors.New("invalid config")
 	ErrNilAggregate           = errors.New("aggregate factory returned nil")
+	// ErrVersionConflict is returned when another event already holds the version of an aggregate:
+	// the aggregate changed since it was loaded, so nothing is stored and the command can be retried.
+	ErrVersionConflict = errors.New("aggregate version conflict")
 )
