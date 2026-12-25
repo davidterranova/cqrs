@@ -15,6 +15,7 @@ type eventQuery struct {
 	orderDirection *string
 	group_by       *string
 	upToVersion    *int
+	afterVersion   *int
 }
 
 type orderDirection string
@@ -125,5 +126,16 @@ func EventQueryWithGroupBy(group_by string) EventQueryOption {
 func EventQueryWithUpToVersion(upToVersion int) EventQueryOption {
 	return func(eq *eventQuery) {
 		eq.upToVersion = &upToVersion
+	}
+}
+
+func (eq *eventQuery) AfterVersion() *int {
+	return eq.afterVersion
+}
+
+// EventQueryWithAfterVersion keeps the events whose aggregate version is above afterVersion.
+func EventQueryWithAfterVersion(afterVersion int) EventQueryOption {
+	return func(eq *eventQuery) {
+		eq.afterVersion = &afterVersion
 	}
 }

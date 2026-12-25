@@ -115,6 +115,7 @@ func (r pgEventRepository) Get(ctx context.Context, filter eventsourcing.EventQu
 				aggregateTypeScope(filter.AggregateType()),
 				aggregateIdScope(filter.AggregateId()),
 				upToVersionScope(filter.UpToVersion()),
+				afterVersionScope(filter.AfterVersion()),
 				publishedScope(filter.Published()),
 				orderScope(filter.AggregateId()),
 			)
@@ -266,6 +267,16 @@ func aggregateIdScope(aggregateId *uuid.UUID) func(db *gorm.DB) *gorm.DB {
 		}
 
 		return db.Where("events.aggregate_id = ?", *aggregateId)
+	}
+}
+
+func afterVersionScope(version *int) func(db *gorm.DB) *gorm.DB {
+	return func(db *gorm.DB) *gorm.DB {
+		if version == nil {
+			return db
+		}
+
+		return db.Where("events.aggregate_version > ?", *version)
 	}
 }
 

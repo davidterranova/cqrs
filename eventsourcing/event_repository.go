@@ -31,4 +31,5 @@ type EventQuery interface {
 	OrderBy() (*string, *string)
 	GroupBy() *string
 	UpToVersion() *int
+	AfterVersion() *int
 }
