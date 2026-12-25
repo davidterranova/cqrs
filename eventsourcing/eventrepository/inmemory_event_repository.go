@@ -139,6 +139,8 @@ func matches(filter eventsourcing.EventQuery, e *eventsourcing.EventInternal) bo
 		return false
 	case filter.IssuedBy() != nil && filter.IssuedBy().String() != e.EventIssuedBy:
 		return false
+	case filter.AfterVersion() != nil && e.AggregateVersion <= *filter.AfterVersion():
+		return false
 	case filter.UpToVersion() != nil && e.AggregateVersion > *filter.UpToVersion():
 		return false
 	}

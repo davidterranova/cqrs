@@ -59,3 +59,31 @@ func versions(events []eventsourcing.EventInternal) []int {
 
 	return res
 }
+
+func TestPGEventRepositoryAfterVersion(t *testing.T) {
+	ctx := context.Background()
+	repo, err := eventrepository.NewPGEventRepository(testDB(t), "")
+	require.NoError(t, err)
+
+	aggregateId := uuid.New()
+	for version := 0; version < 3; version++ {
+		require.NoError(t, repo.Save(ctx, false, eventsourcing.EventInternal{
+			EventId:          uuid.New(),
+			EventIssuedAt:    time.Now().UTC(),
+			EventIssuedBy:    uuid.NewString(),
+			EventType:        "created",
+			EventData:        []byte(`{}`),
+			AggregateId:      aggregateId,
+			AggregateType:    "after-version",
+			AggregateVersion: version,
+		}))
+	}
+
+	events, err := repo.Get(ctx, eventsourcing.NewEventQuery(
+		eventsourcing.EventQueryWithAggregateId(aggregateId),
+		eventsourcing.EventQueryWithAfterVersion(0),
+	))
+
+	require.NoError(t, err)
+	assert.Equal(t, []int{1, 2}, versions(events))
+}
