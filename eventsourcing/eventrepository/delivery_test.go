@@ -22,6 +22,9 @@ type queueRepository interface {
 
 var errHandler = errors.New("handler failed")
 
+// evtCreated is the event type of the test events.
+const evtCreated eventsourcing.EventType = "created"
+
 // deliveryCase has a consumer and an aggregate type of its own, so the cases of one database stay apart.
 type deliveryCase struct {
 	repo     queueRepository
@@ -46,7 +49,7 @@ func (c deliveryCase) save(t *testing.T, aggregateId uuid.UUID, versions ...int)
 			EventId:          uuid.New(),
 			EventIssuedAt:    time.Now().UTC(),
 			EventIssuedBy:    uuid.NewString(),
-			EventType:        "created",
+			EventType:        evtCreated,
 			EventData:        []byte(`{}`),
 			AggregateId:      aggregateId,
 			AggregateType:    c.consumer.AggregateType,

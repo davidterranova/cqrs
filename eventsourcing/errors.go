@@ -17,4 +17,8 @@ var (
 	ErrConsumerConflict = errors.New("consumer already registered for another aggregate type")
 	// ErrUnknownConsumer is returned by an operation on a consumer that is not registered.
 	ErrUnknownConsumer = errors.New("unknown consumer")
+	// ErrUniqueValueTaken is returned when an event claims a value another aggregate holds.
+	ErrUniqueValueTaken = errors.New("unique value already taken")
+	// ErrInvalidUniqueValue is returned for a claim or a release with an empty scope or value.
+	ErrInvalidUniqueValue = errors.New("invalid unique value")
 )

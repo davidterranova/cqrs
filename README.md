@@ -356,6 +356,14 @@ event to its handler; the delivery is removed only once the handler returns no e
 The read model of `cqrs.New` is in memory: `New` first fills it from the stored events. Processes sharing a
 consumer name share the deliveries, so give each replica its own `ReadModelConfig.Consumer`.
 
+## Unique values
+
+Read models are updated too late to reject a duplicate. An event that implements `eventsourcing.UniqueClaimer`
+takes a `(scope, value)` for its aggregate in the transaction that saves it, so the command fails with
+`ErrUniqueValueTaken` when another aggregate holds it. `eventsourcing.UniqueReleaser` gives values back: a change
+of value releases the old one and claims the new one in one event, and a deletion releases it. Values are stored
+outside the events and matched exactly: normalise them first, and give a keyed hash for personal data.
+
 ## Integrating into an existing service
 
 The program in [examples/service](./examples/service) adds the library to a service that already has a Postgres
