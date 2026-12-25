@@ -1,7 +1,10 @@
 package eventrepository
 
 import (
+	"bytes"
+	"cmp"
 	"context"
+	"slices"
 	"sync"
 
 	"github.com/davidterranova/cqrs/eventsourcing"
@@ -52,79 +55,86 @@ func (r *inMemoryEventRepository) Save(_ context.Context, publishOutbox bool, ev
 	return nil
 }
 
-//nolint:cyclop
 func (r *inMemoryEventRepository) Get(_ context.Context, filter eventsourcing.EventQuery) ([]eventsourcing.EventInternal, error) {
 	r.mtx.RLock()
 	defer r.mtx.RUnlock()
 
 	events := make([]eventsourcing.EventInternal, 0)
 	for _, me := range r.outbox {
-		add := true
-
-		if filter.AggregateId() != nil && *filter.AggregateId() != me.AggregateId {
-			add = false
-		}
-
-		if filter.AggregateType() != nil && *filter.AggregateType() != me.AggregateType {
-			add = false
-		}
-
-		if filter.EventType() != nil && *filter.EventType() != me.EventType {
-			add = false
-		}
-
-		if filter.Published() != nil && *filter.Published() != me.EventPublished {
-			add = false
-		}
-
-		if filter.IssuedBy() != nil && filter.IssuedBy().String() != me.EventIssuedBy {
-			add = false
-		}
-
-		if filter.Limit() != nil && len(events) >= *filter.Limit() {
-			add = false
-		}
-
-		// if filter.OrderBy() != nil {
-		// 	// TODO
-		// }
-
-		// if filter.GroupBy() != nil {
-		// 	// TODO
-		// }
-
-		if filter.UpToVersion() != nil && me.AggregateVersion > *filter.UpToVersion() {
-			add = false
-		}
-
-		if add {
+		if matches(filter, me) {
 			events = append(events, *me)
 		}
 	}
 
+	// the same order as the Postgres repository
+	byAggregate := filter.AggregateId() != nil
+	slices.SortStableFunc(events, func(a, b eventsourcing.EventInternal) int {
+		if byAggregate {
+			return cmp.Compare(a.AggregateVersion, b.AggregateVersion)
+		}
+
+		if order := a.EventIssuedAt.Compare(b.EventIssuedAt); order != 0 {
+			return order
+		}
+		if order := bytes.Compare(a.AggregateId[:], b.AggregateId[:]); order != 0 {
+			return order
+		}
+
+		return cmp.Compare(a.AggregateVersion, b.AggregateVersion)
+	})
+
+	if limit := filter.Limit(); limit != nil && len(events) > *limit {
+		events = events[:*limit]
+	}
+
 	return events, nil
+}
+
+//nolint:cyclop
+func matches(filter eventsourcing.EventQuery, e *eventsourcing.EventInternal) bool {
+	switch {
+	case filter.AggregateId() != nil && *filter.AggregateId() != e.AggregateId:
+		return false
+	case filter.AggregateType() != nil && *filter.AggregateType() != e.AggregateType:
+		return false
+	case filter.EventType() != nil && *filter.EventType() != e.EventType:
+		return false
+	case filter.Published() != nil && *filter.Published() != e.EventPublished:
+		return false
+	case filter.IssuedBy() != nil && filter.IssuedBy().String() != e.EventIssuedBy:
+		return false
+	case filter.UpToVersion() != nil && e.AggregateVersion > *filter.UpToVersion():
+		return false
+	}
+
+	return true
 }
 
 func (r *inMemoryEventRepository) GetUnpublished(_ context.Context, aggregateType eventsourcing.AggregateType, batchSize int) ([]eventsourcing.EventInternal, error) {
 	r.mtx.RLock()
 	defer r.mtx.RUnlock()
 
-	nbEvents := len(r.outbox)
-	if batchSize < nbEvents {
-		nbEvents = batchSize
-	}
-
-	unPublished := make([]eventsourcing.EventInternal, 0, nbEvents)
+	unPublished := make([]eventsourcing.EventInternal, 0)
 	for _, me := range r.outbox {
 		if !me.EventPublished && me.AggregateType == aggregateType {
-			log.Debug().
-				Str("event_type", string(me.EventType)).
-				Str("event_id", me.EventId.String()).
-				Str("aggregate_type", string(me.AggregateType)).
-				Str("aggregate_id", me.AggregateId.String()).
-				Msg("event repository: loading unpublished event")
 			unPublished = append(unPublished, *me)
 		}
+	}
+
+	slices.SortStableFunc(unPublished, func(a, b eventsourcing.EventInternal) int {
+		return cmp.Compare(a.AggregateVersion, b.AggregateVersion)
+	})
+	if len(unPublished) > batchSize {
+		unPublished = unPublished[:batchSize]
+	}
+
+	for _, e := range unPublished {
+		log.Debug().
+			Str("event_type", string(e.EventType)).
+			Str("event_id", e.EventId.String()).
+			Str("aggregate_type", string(e.AggregateType)).
+			Str("aggregate_id", e.AggregateId.String()).
+			Msg("event repository: loading unpublished event")
 	}
 
 	return unPublished, nil

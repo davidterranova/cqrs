@@ -98,6 +98,7 @@ func (r pgEventRepository) Get(ctx context.Context, filter eventsourcing.EventQu
 				aggregateIdScope(filter.AggregateId()),
 				upToVersionScope(filter.UpToVersion()),
 				publishedScope(filter.Published()),
+				orderScope(filter.AggregateId()),
 			)
 
 		if filter.Limit() != nil {
@@ -144,6 +145,7 @@ func (r pgEventRepository) GetUnpublished(ctx context.Context, aggregateType eve
 
 		err = tx.
 			Where("event_id IN ?", pgOutboxEntries).
+			Order("aggregate_version, aggregate_id").
 			Find(&unpublishedEvents).Error
 		if err != nil {
 			return fmt.Errorf("failed to load unpublished events: %w", err)
@@ -184,6 +186,18 @@ func (r pgEventRepository) MarkAs(ctx context.Context, asPublished bool, events 
 	return r.inSchema(ctx, func(tx *gorm.DB) error {
 		return tx.Model(&pgEventOutbox{}).Where("event_id IN ?", eventIds).Update("published", asPublished).Error
 	})
+}
+
+// orderScope sorts the events of one aggregate by version, whatever the clocks of the writers said.
+// Events of several aggregates are sorted by issue time.
+func orderScope(aggregateId *uuid.UUID) func(db *gorm.DB) *gorm.DB {
+	return func(db *gorm.DB) *gorm.DB {
+		if aggregateId != nil {
+			return db.Order("events.aggregate_version")
+		}
+
+		return db.Order("events.event_issued_at, events.aggregate_id, events.aggregate_version")
+	}
 }
 
 func issuedByScope(user eventsourcing.User) func(db *gorm.DB) *gorm.DB {
