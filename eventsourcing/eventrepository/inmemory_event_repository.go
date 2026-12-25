@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
 	"sync"
 
@@ -31,6 +32,11 @@ func (r *inMemoryEventRepository) Save(_ context.Context, publishOutbox bool, ev
 	r.mtx.Lock()
 	defer r.mtx.Unlock()
 
+	// checked before anything is stored: the batch is saved whole or not at all
+	if err := r.checkVersions(events); err != nil {
+		return err
+	}
+
 	for _, e := range events {
 		e := e
 		log.Debug().
@@ -50,6 +56,36 @@ func (r *inMemoryEventRepository) Save(_ context.Context, publishOutbox bool, ev
 
 		// outbox
 		r.outbox = append(r.outbox, &e)
+	}
+
+	return nil
+}
+
+type versionKey struct {
+	aggregateType eventsourcing.AggregateType
+	aggregateId   uuid.UUID
+	version       int
+}
+
+func versionKeyOf(e eventsourcing.EventInternal) versionKey {
+	return versionKey{aggregateType: e.AggregateType, aggregateId: e.AggregateId, version: e.AggregateVersion}
+}
+
+// checkVersions refuses a version that is already stored, or present twice in events.
+func (r *inMemoryEventRepository) checkVersions(events []eventsourcing.EventInternal) error {
+	taken := make(map[versionKey]bool)
+	for _, event := range events {
+		for _, stored := range r.aggregateEvents[event.AggregateId] {
+			taken[versionKeyOf(*stored)] = true
+		}
+	}
+
+	for _, event := range events {
+		key := versionKeyOf(event)
+		if taken[key] {
+			return fmt.Errorf("%w: %s %s already has version %d", eventsourcing.ErrVersionConflict, key.aggregateType, key.aggregateId, key.version)
+		}
+		taken[key] = true
 	}
 
 	return nil

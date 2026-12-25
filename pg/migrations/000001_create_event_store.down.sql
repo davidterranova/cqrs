@@ -1,3 +1,0 @@
-SET SCHEMA 'eventstore';
-
-DROP TABLE IF EXISTS events CASCADE;

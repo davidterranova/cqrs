@@ -1,4 +1,0 @@
-# The migrate CLI with the former, frozen migration files baked in, for the same reason as Dockerfile.db.
-FROM migrate/migrate
-
-COPY pg/migrations/ /pg/migrations/

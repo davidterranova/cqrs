@@ -190,6 +190,10 @@ func testDB(t *testing.T) *gorm.DB {
 		}
 	}
 
+	if err := pg.Setup(context.Background(), dbCon, ""); err != nil {
+		t.Fatal(err)
+	}
+
 	db, err := pg.Open(dbCon)
 	if err != nil {
 		t.Fatal(err)

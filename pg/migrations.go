@@ -2,14 +2,12 @@ package pg
 
 import (
 	"context"
-	"database/sql"
 	"embed"
 	"errors"
 	"fmt"
 	"io/fs"
 
 	"github.com/golang-migrate/migrate/v4"
-	"github.com/golang-migrate/migrate/v4/database"
 	"github.com/golang-migrate/migrate/v4/source"
 	"github.com/rs/zerolog/log"
 )
@@ -43,20 +41,12 @@ type Migrations struct {
 type migrationSet struct {
 	fsys fs.FS
 	path string
-	// baseline, when set, tells which version a database without history of the set already is at.
-	baseline baselineFunc
 }
-
-type baselineFunc func(ctx context.Context, conn *sql.Conn, schema string) (uint, error)
 
 // NewMigrations returns the list holding the library set only.
 func NewMigrations() *Migrations {
 	m := &Migrations{sets: map[string]migrationSet{}}
 	m.Append(EventSourcing, libraryPath, EventSourcingFS)
-
-	lib := m.sets[EventSourcing]
-	lib.baseline = libraryBaseline
-	m.sets[EventSourcing] = lib
 
 	return m
 }
@@ -169,42 +159,8 @@ func (s migrationSet) apply(ctx context.Context, cfg DBConfig, schema, key strin
 	if err := drv.ensureTable(); err != nil {
 		return fmt.Errorf("migration set %q: %w", key, err)
 	}
-	if err := s.adoptExisting(ctx, drv, schema, key); err != nil {
-		return err
-	}
 
 	return s.up(mg, src, drv, schema, key)
-}
-
-// adoptExisting records the version of a database that holds the tables of the set but no history,
-// such as one created by the former pg/migrations files, so no migration runs twice.
-func (s migrationSet) adoptExisting(ctx context.Context, drv *historyDriver, schema, key string) error {
-	if s.baseline == nil {
-		return nil
-	}
-
-	cur, dirty, err := drv.Version()
-	if err != nil {
-		return fmt.Errorf("migration set %q: %w", key, err)
-	}
-	if cur != database.NilVersion || dirty {
-		return nil
-	}
-
-	version, err := s.baseline(ctx, drv.conn, schema)
-	if err != nil {
-		return fmt.Errorf("migration set %q: detect existing tables: %w", key, err)
-	}
-	if version == 0 {
-		return nil
-	}
-
-	if err := drv.SetVersion(int(version), false); err != nil {
-		return fmt.Errorf("migration set %q: record version %d: %w", key, version, err)
-	}
-	log.Debug().Str("set", key).Uint("version", version).Str("schema", schema).Msg("adopted existing tables")
-
-	return nil
 }
 
 func (s migrationSet) up(mg *migrate.Migrate, src source.Driver, drv *historyDriver, schema, key string) error {
@@ -247,38 +203,4 @@ func versionsAfter(src source.Driver, cur int) ([]uint, error) {
 	}
 
 	return versions, nil
-}
-
-// libraryBaseline tells the version of a database whose library tables exist without a history
-// of the library set: version 1 has the events table, version 2 adds the outbox.
-// It looks at the tables because golang-migrate's schema_migrations may hold the history of
-// another set of the application.
-func libraryBaseline(ctx context.Context, conn *sql.Conn, schema string) (uint, error) {
-	rows, err := conn.QueryContext(ctx,
-		`SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname = $1 AND tablename IN ('events', 'events_outbox')`, schema)
-	if err != nil {
-		return 0, err
-	}
-	defer rows.Close()
-
-	found := map[string]bool{}
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return 0, err
-		}
-		found[name] = true
-	}
-	if err := rows.Err(); err != nil {
-		return 0, err
-	}
-
-	switch {
-	case found["events"] && found["events_outbox"]:
-		return 2, nil
-	case found["events"]:
-		return 1, nil
-	default:
-		return 0, nil
-	}
 }

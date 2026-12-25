@@ -10,5 +10,5 @@ jobs:
     steps:
       - uses: actions/checkout@v3
       - name: Integration test
-        # Starts Postgres, applies pg/migrations, runs unit and integration tests in Docker.
+        # Starts Postgres, runs unit and integration tests in Docker.
         run: make test TEST_VERBOSE=-v
