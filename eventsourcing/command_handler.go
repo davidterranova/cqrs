@@ -3,6 +3,7 @@ package eventsourcing
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
@@ -41,11 +42,13 @@ type commandHandler[T Aggregate] struct {
 	eventStore EventStore[T]
 	registry   EventRegistry[T]
 	factory    AggregateFactory[T]
-	cache      Cache[uuid.UUID, *T]
+	// cache holds events read from the store, never an aggregate nor anything a command has not saved yet
+	cache Cache[historyKey, []EventInternal]
 }
 
 // NewCommandHandler creates a new command handler
-// cacheOption is used to configure the command handler cache and reduce the number of calls to the event store
+// cacheOption configures the cache of the stored events, which saves reading them again: the store is still asked
+// for newer ones at every load, so several writers can share it
 // if cacheOption.Disabled is set to true, the cache will be disabled
 // registry gives the event type of the events emitted by commands
 func NewCommandHandler[T Aggregate](eventStore EventStore[T], registry EventRegistry[T], factory AggregateFactory[T], cacheOption CacheOption) *commandHandler[T] {
@@ -53,7 +56,7 @@ func NewCommandHandler[T Aggregate](eventStore EventStore[T], registry EventRegi
 		eventStore: eventStore,
 		registry:   registry,
 		factory:    factory,
-		cache:      NewCache[uuid.UUID, *T](cacheOption),
+		cache:      NewCache[historyKey, []EventInternal](cacheOption),
 	}
 
 	return cmdHandler
@@ -88,7 +91,7 @@ func (h *commandHandler[T]) HandleCommand(ctx context.Context, c Command[T]) (*T
 		return new(T), fmt.Errorf("command (%T) rejected on aggregate(%s#%s): %w", c, aggregateType, c.AggregateId(), err)
 	}
 
-	// nothing to apply, cache or persist
+	// nothing to apply or persist
 	if len(events) == 0 {
 		return aggregate, nil
 	}
@@ -98,9 +101,6 @@ func (h *commandHandler[T]) HandleCommand(ctx context.Context, c Command[T]) (*T
 	if err != nil {
 		return new(T), fmt.Errorf("failed to apply events to aggregate(%s#%s): %w", aggregateType, c.AggregateId(), err)
 	}
-
-	// update cache
-	h.cache.Add(c.AggregateId(), aggregate)
 
 	// persist and publish events
 	err = h.PersistEvents(ctx, events...)
@@ -113,27 +113,53 @@ func (h *commandHandler[T]) HandleCommand(ctx context.Context, c Command[T]) (*T
 }
 
 func (h *commandHandler[T]) HydrateAggregate(ctx context.Context, aggregateType AggregateType, aggregateId uuid.UUID) (*T, error) {
-	// check if aggregate is in cache
-	agg, ok := h.cache.Get(aggregateId)
-	if ok {
-		log.Debug().
-			Str("aggregate_type", string(aggregateType)).
-			Str("aggregate_id", aggregateId.String()).
-			Msg("load aggregate from cache")
-		return agg, nil
+	history, err := h.history(ctx, historyKey{aggregateType: aggregateType, aggregateId: aggregateId})
+	if err != nil {
+		return new(T), fmt.Errorf("failed to load events for aggregate(%s#%s): %w", aggregateType, aggregateId, err)
 	}
 
-	// load from event store
-	log.Debug().
-		Str("aggregate_type", string(aggregateType)).
-		Str("aggregate_id", aggregateId.String()).
-		Msg("load aggregate from eventstore")
-	events, err := h.eventStore.Load(ctx, aggregateType, aggregateId)
+	events, err := h.eventStore.Decode(history)
 	if err != nil {
 		return new(T), fmt.Errorf("failed to load events for aggregate(%s#%s): %w", aggregateType, aggregateId, err)
 	}
 
 	return h.HydrateAggregateFromEvents(ctx, aggregateType, events...)
+}
+
+type historyKey struct {
+	aggregateType AggregateType
+	aggregateId   uuid.UUID
+}
+
+// history returns every stored event of an aggregate: the cached ones, followed by those stored since.
+func (h *commandHandler[T]) history(ctx context.Context, key historyKey) ([]EventInternal, error) {
+	cached, _ := h.cache.Get(key)
+
+	var after *int
+	if len(cached) > 0 {
+		after = &cached[len(cached)-1].AggregateVersion
+	}
+
+	newer, err := h.eventStore.LoadHistory(ctx, key.aggregateType, key.aggregateId, after)
+	if err != nil {
+		return nil, err
+	}
+	if len(newer) == 0 {
+		return cached, nil
+	}
+
+	// a new slice: the cached one may be in use by another command
+	history := append(slices.Clip(cached), newer...)
+	h.cache.Add(key, history)
+
+	log.Debug().
+		Str("aggregate_type", string(key.aggregateType)).
+		Str("aggregate_id", key.aggregateId.String()).
+		Int("cached", len(cached)).
+		Int("read", len(newer)).
+		Msg("loaded aggregate events")
+
+	return history, nil
 }
 
 func (h *commandHandler[T]) HydrateAggregateFromEvents(ctx context.Context, aggregateType AggregateType, events ...Event[T]) (*T, error) {
