@@ -15,4 +15,6 @@ var (
 	ErrVersionConflict = errors.New("aggregate version conflict")
 	// ErrConsumerConflict is returned when a consumer is registered again for another aggregate type.
 	ErrConsumerConflict = errors.New("consumer already registered for another aggregate type")
+	// ErrUnknownConsumer is returned by an operation on a consumer that is not registered.
+	ErrUnknownConsumer = errors.New("unknown consumer")
 )

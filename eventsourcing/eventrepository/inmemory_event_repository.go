@@ -24,15 +24,22 @@ type inMemoryEventRepository struct {
 	deliveries []*delivery
 	// claimed holds the deliveries being handled
 	claimed map[*delivery]bool
+	paused  map[string]bool
+	// released signals the end of a handling
+	released *sync.Cond
 }
 
 func NewInMemoryEventRepository() eventsourcing.EventRepository {
-	return &inMemoryEventRepository{
+	r := &inMemoryEventRepository{
 		aggregateEvents: make(map[uuid.UUID][]*eventsourcing.EventInternal),
 		events:          make([]*eventsourcing.EventInternal, 0),
 		consumers:       make(map[string]eventsourcing.AggregateType),
 		claimed:         make(map[*delivery]bool),
+		paused:          make(map[string]bool),
 	}
+	r.released = sync.NewCond(&r.mtx)
+
+	return r
 }
 
 func (r *inMemoryEventRepository) Save(_ context.Context, events ...eventsourcing.EventInternal) error {

@@ -102,7 +102,7 @@ func (r pgEventRepository) Requeue(ctx context.Context, aggregateType eventsourc
 			FROM events e JOIN events_consumers c ON c.aggregate_type = e.aggregate_type
 			WHERE e.aggregate_type = ? AND e.aggregate_id = ?
 			ON CONFLICT (consumer, event_id) DO UPDATE
-			SET attempts = 0, next_attempt_at = now(), failed_at = NULL, last_error = NULL`, aggregateType, aggregateId).Error
+			SET attempts = 0, next_attempt_at = now(), queued_at = now(), failed_at = NULL, last_error = NULL`, aggregateType, aggregateId).Error
 		if err != nil {
 			return fmt.Errorf("queue the deliveries: %w", err)
 		}
@@ -120,6 +120,7 @@ func (r pgEventRepository) Requeue(ctx context.Context, aggregateType eventsourc
 // A later event of an aggregate is never claimable while an earlier one is still there, locked or failed.
 const claimQuery = `SELECT d.event_id, d.attempts FROM events_deliveries d
 	WHERE d.consumer = ? AND d.failed_at IS NULL AND d.next_attempt_at <= now()
+	AND NOT EXISTS (SELECT 1 FROM events_consumers c WHERE c.name = d.consumer AND c.paused)
 	AND NOT EXISTS (
 		SELECT 1 FROM events_deliveries p
 		WHERE p.consumer = d.consumer AND p.aggregate_type = d.aggregate_type AND p.aggregate_id = d.aggregate_id
@@ -127,7 +128,7 @@ const claimQuery = `SELECT d.event_id, d.attempts FROM events_deliveries d
 	)
 	ORDER BY d.next_attempt_at, d.aggregate_version
 	LIMIT 1
-	FOR UPDATE SKIP LOCKED`
+	FOR UPDATE OF d SKIP LOCKED`
 
 type claim struct {
 	EventId  uuid.UUID
@@ -140,6 +141,10 @@ func (r pgEventRepository) Deliver(ctx context.Context, consumer string, policy 
 	var handleErr error
 
 	err := r.inSchema(ctx, func(tx *gorm.DB) error {
+		if err := tx.Exec(lockConsumerShared, r.consumerLockKey(consumer)).Error; err != nil {
+			return fmt.Errorf("lock consumer %q: %w", consumer, err)
+		}
+
 		var claims []claim
 		if err := tx.Raw(claimQuery, consumer).Scan(&claims).Error; err != nil {
 			return fmt.Errorf("claim a delivery: %w", err)
