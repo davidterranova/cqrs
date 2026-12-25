@@ -36,8 +36,6 @@ type Config[T eventsourcing.Aggregate] struct {
 
 	// Outbox stores the events with an outbox, for the publisher to publish them
 	Outbox bool
-	// Cache configures the cache of the command handler; its zero value is an unlimited cache with no TTL
-	Cache eventsourcing.CacheOption
 
 	// PublisherBatchSize is the number of events the publisher reads at once; it must be above 0 with the outbox
 	PublisherBatchSize int

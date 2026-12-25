@@ -41,19 +41,17 @@ type commandHandler[T Aggregate] struct {
 	eventStore EventStore[T]
 	registry   EventRegistry[T]
 	factory    AggregateFactory[T]
-	cache      Cache[uuid.UUID, *T]
 }
 
 // NewCommandHandler creates a new command handler
-// cacheOption is used to configure the command handler cache and reduce the number of calls to the event store
-// if cacheOption.Disabled is set to true, the cache will be disabled
+// Aggregates are not cached: each command loads the stored events, so it never works on state that was not saved
+// or that another writer changed.
 // registry gives the event type of the events emitted by commands
-func NewCommandHandler[T Aggregate](eventStore EventStore[T], registry EventRegistry[T], factory AggregateFactory[T], cacheOption CacheOption) *commandHandler[T] {
+func NewCommandHandler[T Aggregate](eventStore EventStore[T], registry EventRegistry[T], factory AggregateFactory[T]) *commandHandler[T] {
 	cmdHandler := &commandHandler[T]{
 		eventStore: eventStore,
 		registry:   registry,
 		factory:    factory,
-		cache:      NewCache[uuid.UUID, *T](cacheOption),
 	}
 
 	return cmdHandler
@@ -88,7 +86,7 @@ func (h *commandHandler[T]) HandleCommand(ctx context.Context, c Command[T]) (*T
 		return new(T), fmt.Errorf("command (%T) rejected on aggregate(%s#%s): %w", c, aggregateType, c.AggregateId(), err)
 	}
 
-	// nothing to apply, cache or persist
+	// nothing to apply or persist
 	if len(events) == 0 {
 		return aggregate, nil
 	}
@@ -98,9 +96,6 @@ func (h *commandHandler[T]) HandleCommand(ctx context.Context, c Command[T]) (*T
 	if err != nil {
 		return new(T), fmt.Errorf("failed to apply events to aggregate(%s#%s): %w", aggregateType, c.AggregateId(), err)
 	}
-
-	// update cache
-	h.cache.Add(c.AggregateId(), aggregate)
 
 	// persist and publish events
 	err = h.PersistEvents(ctx, events...)
@@ -113,16 +108,6 @@ func (h *commandHandler[T]) HandleCommand(ctx context.Context, c Command[T]) (*T
 }
 
 func (h *commandHandler[T]) HydrateAggregate(ctx context.Context, aggregateType AggregateType, aggregateId uuid.UUID) (*T, error) {
-	// check if aggregate is in cache
-	agg, ok := h.cache.Get(aggregateId)
-	if ok {
-		log.Debug().
-			Str("aggregate_type", string(aggregateType)).
-			Str("aggregate_id", aggregateId.String()).
-			Msg("load aggregate from cache")
-		return agg, nil
-	}
-
 	// load from event store
 	log.Debug().
 		Str("aggregate_type", string(aggregateType)).

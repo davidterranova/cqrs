@@ -91,7 +91,6 @@ func TestAppLoadAggregate(t *testing.T) {
 			{Type: evtIncrBy, Sample: &incremented{}},
 		},
 		Outbox:             true,
-		Cache:              eventsourcing.CacheOption{Disabled: true},
 		PublisherBatchSize: 10,
 	})
 	require.NoError(t, err)

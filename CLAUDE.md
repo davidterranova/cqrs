@@ -16,7 +16,7 @@ Conventions for this repository. Usage and examples: [README.md](README.md); dia
 
 ## Layout and import direction
 
-- `eventsourcing/`: core (aggregates, events, commands, event store, registry, cache, publisher).
+- `eventsourcing/`: core (aggregates, events, commands, event store, registry, publisher).
   - `eventrepository/`: in-memory and Postgres (gorm) repositories.
   - `eventstream/`: in-memory event stream.
 - `readmodel/`: generic in-memory read model and event handler.

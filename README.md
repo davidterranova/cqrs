@@ -252,7 +252,7 @@ func (h ListHandler) List(ctx context.Context, issuedBy eventsourcing.User, quer
 `cqrs.New(ctx, cqrs.Config[T]{...})` builds, for one aggregate type, the event registry, the event store,
 the command handler, the event publisher and, when `ReadModel` is set, the in-memory read model.
 The aggregate type is taken from `T` (through `AggregateFactory`). The configuration takes the event repository,
-an optional user factory, the aggregate factory, the event registrations, the outbox switch, the cache options,
+an optional user factory, the aggregate factory, the event registrations, the outbox switch,
 the publisher batch size and backoff, an optional event stream (an in-memory one is created when there is none,
 with `EventStreamBuffer` as its buffer) and the created and deleted event types of the read model.
 An invalid configuration returns an error wrapping `eventsourcing.ErrInvalidConfig` that names the field.

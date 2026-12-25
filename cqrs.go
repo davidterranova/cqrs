@@ -60,7 +60,7 @@ func New[T eventsourcing.Aggregate](ctx context.Context, cfg Config[T]) (*Stack[
 	}
 
 	store := eventsourcing.NewEventStore[T](cfg.Repository, registry, cfg.UserFactory, cfg.Outbox)
-	commandHandler := eventsourcing.NewCommandHandler[T](store, registry, cfg.AggregateFactory, cfg.Cache)
+	commandHandler := eventsourcing.NewCommandHandler[T](store, registry, cfg.AggregateFactory)
 
 	// first step that starts a goroutine: a failed New leaves nothing running
 	stream := cfg.EventStream

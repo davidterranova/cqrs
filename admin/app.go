@@ -26,19 +26,10 @@ func NewApp[T eventsourcing.Aggregate](stack *cqrs.Stack[T]) (*App[T], error) {
 		return nil, fmt.Errorf("%w: stack is required", eventsourcing.ErrInvalidConfig)
 	}
 
-	// the admin app has its own command handler, with the cache disabled:
-	// it never shares cached aggregates with the application
-	commandHandler := eventsourcing.NewCommandHandler[T](
-		stack.Store,
-		stack.Registry,
-		stack.Factory,
-		eventsourcing.CacheOption{Disabled: true},
-	)
-
 	return &App[T]{
 		listEvent: usecase.NewListEventHandler(stack.Repository),
 		loadAggregate: usecase.NewLoadAggregateHandler[T](
-			commandHandler,
+			stack.CommandHandler,
 			stack.Repository,
 			stack.Registry,
 			stack.UserFactory,
