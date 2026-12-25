@@ -13,4 +13,6 @@ var (
 	// ErrVersionConflict is returned when another event already holds the version of an aggregate:
 	// the aggregate changed since it was loaded, so nothing is stored and the command can be retried.
 	ErrVersionConflict = errors.New("aggregate version conflict")
+	// ErrConsumerConflict is returned when a consumer is registered again for another aggregate type.
+	ErrConsumerConflict = errors.New("consumer already registered for another aggregate type")
 )

@@ -10,7 +10,7 @@ Userstore needs a library that never accepts conflicting writes, never replays o
 - Read models are asynchronous; stale reads are accepted
 - No change may limit how the library scales: no global event order, no serialised writes
 - The library has no users yet: breaking changes are fine, and there is one right way rather than options
-- So the outbox publisher and the aggregate cache are removed, and the migrations restart from a clean set
+- So the outbox publisher is removed, the aggregate cache is kept and fixed (owner, 2026-12-25), and the migrations restart from a clean set
 - The module path stays `github.com/davidterranova/cqrs` for now; userstore points to Gitea with a `replace` directive
 - Steps 1 to 6 are built in Claude sessions as a first prototype, then the AI harness takes over
 - Personal data encryption stays in userstore
@@ -28,7 +28,7 @@ Names are indicative; signatures are fixed in each iteration's PR.
 | Claim | Workers take only the oldest pending event of an aggregate, with `FOR UPDATE SKIP LOCKED` |
 | Failure | Retry with backoff; after the limit the delivery is marked failed, blocks that aggregate only, and is logged and counted |
 | Unique value | An event may claim or release `(scope, value)`; a taken value makes `Save` return `ErrUniqueValueTaken` |
-| Strong read | Explicit call by id that loads from the event store and never from the cache |
+| Strong read | Explicit call by id that reads the event store, cache included since it is always brought up to date |
 
 Delivery is the only way to feed read models, in memory and on PostgreSQL. The event store and the delivery queue are separate interfaces.
 
@@ -36,7 +36,7 @@ Delivery is the only way to feed read models, in memory and on PostgreSQL. The e
 - [ ] Two concurrent commands on the same version: one succeeds, one gets `ErrVersionConflict` (integration test)
 - [ ] Events saved out of order are loaded and published by version (integration test)
 - [ ] After a failed save, the next load shows only stored events (unit test)
-- [ ] No outbox publisher, aggregate cache or former migration set is left
+- [ ] No outbox publisher or former migration set is left
 - [ ] A handler that fails then recovers receives every event, in order (integration test)
 - [ ] A permanently failing event blocks its aggregate and no other (integration test)
 - [ ] A worker killed between its update and the acknowledgement causes no double effect (integration test)
@@ -55,7 +55,7 @@ Test: save version 2 before version 1, expect 1 then 2.
 
 **WP2, version conflict.** Unique constraint in a clean initial migration (the former `pg/migrations` set and its adoption code are deleted), `ErrVersionConflict`, same rule in the in-memory repository.
 
-**WP3, cache.** Delete `cache.go` and the cache options: every command loads the aggregate from the event store, so nothing is shared, unsaved or stale across replicas. Caching or snapshots come back only with a measured need.
+**WP3, cache.** The cache holds only events read from the event store, never an aggregate; every load asks for newer ones, so it is right after a failed save and with several writers.
 
 **WP4a, delivery.** Consumer and delivery tables, registration, delivery rows in `Save`, worker with claim, retry and failure state. Replaces the outbox, the publisher and the in-memory event stream; the in-memory read model and the admin republish move to it.
 Registration must not race with writes: `Save` locks the consumer table in `SHARE` mode (writers do not block each other), registration inserts and so waits for writes in flight.
@@ -71,8 +71,8 @@ Registration must not race with writes: `Save` locks the consumer table in `SHAR
 |---|---|---|---|---|---|
 | 1 | Ordering | | `fix/event-order` | in review | #48 |
 | 2 | Version conflict | | `fix/version-conflict` | in review | #49 |
-| 3 | Cache removal | | `fix/remove-cache` | in review | #50 |
-| 4a | Delivery | 1, 2, 3 | | to do | |
+| 3 | Cache fix | | `fix/cache-state` | in review | #51 |
+| 4a | Delivery | 1, 2, 3 | `feat/userstore-hardening-wp4a-delivery` | in progress: queue and projector added; wiring and outbox removal to follow | |
 | 4b | Operations | 4a | | to do | |
 | 5 | Unique values | 4a | | to do | |
 | 6 | Strong read | 3 | | to do | |
