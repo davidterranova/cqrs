@@ -72,7 +72,7 @@ Registration must not race with writes: `Save` locks the consumer table in `SHAR
 | 1 | Ordering | | `fix/event-order` | in review | #48 |
 | 2 | Version conflict | | `fix/version-conflict` | in review | #49 |
 | 3 | Cache removal | | `fix/remove-cache` | in review | #50 |
-| 4a | Delivery | 1, 2, 3 | | to do | |
+| 4a | Delivery | 1, 2, 3 | `feat/userstore-hardening-wp4a-delivery` | in progress | |
 | 4b | Operations | 4a | | to do | |
 | 5 | Unique values | 4a | | to do | |
 | 6 | Strong read | 3 | | to do | |
