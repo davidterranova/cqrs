@@ -40,15 +40,15 @@ func TestSetupDefaultSchema(t *testing.T) {
 	require.NoError(t, pg.Setup(ctx, cfg, ""))
 
 	assert.True(t, tableExists(t, db, "eventstore", "events"))
-	assert.True(t, tableExists(t, db, "eventstore", "events_outbox"))
+	assert.True(t, tableExists(t, db, "eventstore", "events_deliveries"))
 	assert.False(t, tableExists(t, db, "eventstore", "schema_migrations"))
 	assert.True(t, tableExists(t, db, "eventstore", libraryHistory))
-	assert.Equal(t, 2, historyVersion(t, db, "eventstore", libraryHistory))
+	assert.Equal(t, 6, historyVersion(t, db, "eventstore", libraryHistory))
 
 	t.Run("an up to date database is left as it is", func(t *testing.T) {
 		require.NoError(t, pg.Setup(ctx, cfg, ""))
 
-		assert.Equal(t, 2, historyVersion(t, db, "eventstore", libraryHistory))
+		assert.Equal(t, 6, historyVersion(t, db, "eventstore", libraryHistory))
 		assert.Equal(t, 1, countRows(t, db, "eventstore", libraryHistory))
 	})
 }
@@ -61,9 +61,9 @@ func TestSetupCustomSchema(t *testing.T) {
 
 	assert.True(t, schemaExists(t, db, "orders"))
 	assert.True(t, tableExists(t, db, "orders", "events"))
-	assert.True(t, tableExists(t, db, "orders", "events_outbox"))
+	assert.True(t, tableExists(t, db, "orders", "events_deliveries"))
 	assert.False(t, tableExists(t, db, "public", "events"))
-	assert.False(t, tableExists(t, db, "public", "events_outbox"))
+	assert.False(t, tableExists(t, db, "public", "events_deliveries"))
 	assert.False(t, tableExists(t, db, "public", libraryHistory))
 	assert.False(t, tableExists(t, db, "orders", "schema_migrations"))
 }
@@ -90,7 +90,7 @@ func TestSetupInTwoSteps(t *testing.T) {
 
 	require.NoError(t, pg.NewMigrations().Migrate(ctx, cfg, "orders"))
 	assert.True(t, tableExists(t, db, "orders", "events"))
-	assert.True(t, tableExists(t, db, "orders", "events_outbox"))
+	assert.True(t, tableExists(t, db, "orders", "events_deliveries"))
 }
 
 func TestSetupAppliesSetsInOrderWithTheirOwnHistory(t *testing.T) {
@@ -103,7 +103,7 @@ func TestSetupAppliesSetsInOrderWithTheirOwnHistory(t *testing.T) {
 
 	require.NoError(t, m.Setup(ctx, cfg, "orders"))
 
-	wantVersions := map[string]int{libraryHistory: 2, "schema_migrations_a": 1, "schema_migrations_b": 1}
+	wantVersions := map[string]int{libraryHistory: 6, "schema_migrations_a": 1, "schema_migrations_b": 1}
 	for history, version := range wantVersions {
 		assert.True(t, tableExists(t, db, "orders", history), history)
 		assert.Equal(t, version, historyVersion(t, db, "orders", history), history)
@@ -152,7 +152,7 @@ func TestSetupConcurrently(t *testing.T) {
 		assert.NoError(t, err)
 	}
 	assert.Equal(t, 1, countRows(t, db, "orders", libraryHistory))
-	assert.Equal(t, 2, historyVersion(t, db, "orders", libraryHistory))
+	assert.Equal(t, 6, historyVersion(t, db, "orders", libraryHistory))
 	assert.Equal(t, 1, historyVersion(t, db, "orders", "schema_migrations_a"))
 }
 
@@ -226,7 +226,7 @@ func TestStacksOnDifferentSchemasAreIndependent(t *testing.T) {
 		AggregateId:   uuid.New(),
 		AggregateType: "test",
 	}
-	require.NoError(t, repoA.Save(ctx, true, event))
+	require.NoError(t, repoA.Save(ctx, event))
 
 	query := eventsourcing.NewEventQuery(eventsourcing.EventQueryWithAggregateType("test"))
 
@@ -237,11 +237,6 @@ func TestStacksOnDifferentSchemasAreIndependent(t *testing.T) {
 	inB, err := repoB.Get(ctx, query)
 	require.NoError(t, err)
 	assert.Empty(t, inB)
-
-	unpublished, err := repoA.GetUnpublished(ctx, "test", 10)
-	require.NoError(t, err)
-	assert.Len(t, unpublished, 1)
-	require.NoError(t, repoA.MarkAs(ctx, eventsourcing.Published, unpublished...))
 }
 
 func TestNewPGEventRepositoryRejectsAnInvalidSchema(t *testing.T) {

@@ -14,10 +14,12 @@ type EventInternal struct {
 	EventIssuedBy    string
 	EventType        EventType
 	EventData        []byte
-	EventPublished   bool
 	AggregateType    AggregateType
 	AggregateId      uuid.UUID
 	AggregateVersion int
+	// Claims and Releases are applied when the event is saved; they are empty on loaded events
+	Claims   []UniqueValue
+	Releases []UniqueValue
 }
 
 func toEventInternalSlice[T Aggregate](events []Event[T]) ([]EventInternal, error) {
@@ -39,7 +41,7 @@ func toEventInternal[T Aggregate](e Event[T]) (EventInternal, error) {
 		return EventInternal{}, fmt.Errorf("%w: failed to marshal event", err)
 	}
 
-	return EventInternal{
+	internal := EventInternal{
 		EventId:          e.Id(),
 		EventIssuedAt:    e.IssuedAt(),
 		EventIssuedBy:    e.IssuedBy().String(),
@@ -48,7 +50,20 @@ func toEventInternal[T Aggregate](e Event[T]) (EventInternal, error) {
 		AggregateType:    e.AggregateType(),
 		AggregateId:      e.AggregateId(),
 		AggregateVersion: e.AggregateVersion(),
-	}, nil
+	}
+	if claimer, ok := e.(UniqueClaimer); ok {
+		internal.Claims = claimer.UniqueClaims()
+	}
+	if releaser, ok := e.(UniqueReleaser); ok {
+		internal.Releases = releaser.UniqueReleases()
+	}
+	for _, v := range append(append([]UniqueValue{}, internal.Claims...), internal.Releases...) {
+		if v.Scope == "" || v.Value == "" {
+			return EventInternal{}, fmt.Errorf("%w: event %s of type %s", ErrInvalidUniqueValue, e.Id(), e.EventType())
+		}
+	}
+
+	return internal, nil
 }
 
 func FromEventInternalSlice[T Aggregate](internalEvents []EventInternal, registry EventRegistry[T], userFactory UserFactory) ([]Event[T], error) {

@@ -44,7 +44,7 @@ func NewApp[T eventsourcing.Aggregate](stack *cqrs.Stack[T]) (*App[T], error) {
 			stack.UserFactory,
 			stack.AggregateType,
 		),
-		republishAggregate: usecase.NewRepublishAggregateHandler[T](stack.Repository),
+		republishAggregate: usecase.NewRepublishAggregateHandler[T](stack.Repository, stack.AggregateType),
 	}, nil
 }
 

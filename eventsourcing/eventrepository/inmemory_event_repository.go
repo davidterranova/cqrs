@@ -16,19 +16,35 @@ import (
 type inMemoryEventRepository struct {
 	// events are stored by aggregate id
 	aggregateEvents map[uuid.UUID][]*eventsourcing.EventInternal
-	// outbox for unpublished events
-	outbox []*eventsourcing.EventInternal
+	// events in the order they were saved
+	events []*eventsourcing.EventInternal
 	mtx    sync.RWMutex
+
+	consumers  map[string]eventsourcing.AggregateType
+	deliveries []*delivery
+	// claimed holds the deliveries being handled
+	claimed map[*delivery]bool
+	paused  map[string]bool
+	unique  map[eventsourcing.UniqueValue]aggregateRef
+	// released signals the end of a handling
+	released *sync.Cond
 }
 
 func NewInMemoryEventRepository() eventsourcing.EventRepository {
-	return &inMemoryEventRepository{
+	r := &inMemoryEventRepository{
 		aggregateEvents: make(map[uuid.UUID][]*eventsourcing.EventInternal),
-		outbox:          make([]*eventsourcing.EventInternal, 0),
+		events:          make([]*eventsourcing.EventInternal, 0),
+		consumers:       make(map[string]eventsourcing.AggregateType),
+		claimed:         make(map[*delivery]bool),
+		paused:          make(map[string]bool),
+		unique:          make(map[eventsourcing.UniqueValue]aggregateRef),
 	}
+	r.released = sync.NewCond(&r.mtx)
+
+	return r
 }
 
-func (r *inMemoryEventRepository) Save(_ context.Context, publishOutbox bool, events ...eventsourcing.EventInternal) error {
+func (r *inMemoryEventRepository) Save(_ context.Context, events ...eventsourcing.EventInternal) error {
 	r.mtx.Lock()
 	defer r.mtx.Unlock()
 
@@ -36,9 +52,15 @@ func (r *inMemoryEventRepository) Save(_ context.Context, publishOutbox bool, ev
 	if err := r.checkVersions(events); err != nil {
 		return err
 	}
+	unique, err := r.uniqueValuesAfter(events)
+	if err != nil {
+		return err
+	}
+	r.unique = unique
 
 	for _, e := range events {
 		e := e
+		e.Claims, e.Releases = nil, nil
 		log.Debug().
 			Str("event_id", e.EventId.String()).
 			Str("event_type", string(e.EventType)).
@@ -54,8 +76,8 @@ func (r *inMemoryEventRepository) Save(_ context.Context, publishOutbox bool, ev
 		aggregateEvents = append(aggregateEvents, &e)
 		r.aggregateEvents[aggregateId] = aggregateEvents
 
-		// outbox
-		r.outbox = append(r.outbox, &e)
+		r.events = append(r.events, &e)
+		r.queueDeliveries(&e)
 	}
 
 	return nil
@@ -96,7 +118,7 @@ func (r *inMemoryEventRepository) Get(_ context.Context, filter eventsourcing.Ev
 	defer r.mtx.RUnlock()
 
 	events := make([]eventsourcing.EventInternal, 0)
-	for _, me := range r.outbox {
+	for _, me := range r.events {
 		if matches(filter, me) {
 			events = append(events, *me)
 		}
@@ -135,8 +157,6 @@ func matches(filter eventsourcing.EventQuery, e *eventsourcing.EventInternal) bo
 		return false
 	case filter.EventType() != nil && *filter.EventType() != e.EventType:
 		return false
-	case filter.Published() != nil && *filter.Published() != e.EventPublished:
-		return false
 	case filter.IssuedBy() != nil && filter.IssuedBy().String() != e.EventIssuedBy:
 		return false
 	case filter.AfterVersion() != nil && e.AggregateVersion <= *filter.AfterVersion():
@@ -146,59 +166,4 @@ func matches(filter eventsourcing.EventQuery, e *eventsourcing.EventInternal) bo
 	}
 
 	return true
-}
-
-func (r *inMemoryEventRepository) GetUnpublished(_ context.Context, aggregateType eventsourcing.AggregateType, batchSize int) ([]eventsourcing.EventInternal, error) {
-	r.mtx.RLock()
-	defer r.mtx.RUnlock()
-
-	unPublished := make([]eventsourcing.EventInternal, 0)
-	for _, me := range r.outbox {
-		if !me.EventPublished && me.AggregateType == aggregateType {
-			unPublished = append(unPublished, *me)
-		}
-	}
-
-	slices.SortStableFunc(unPublished, func(a, b eventsourcing.EventInternal) int {
-		return cmp.Compare(a.AggregateVersion, b.AggregateVersion)
-	})
-	if len(unPublished) > batchSize {
-		unPublished = unPublished[:batchSize]
-	}
-
-	for _, e := range unPublished {
-		log.Debug().
-			Str("event_type", string(e.EventType)).
-			Str("event_id", e.EventId.String()).
-			Str("aggregate_type", string(e.AggregateType)).
-			Str("aggregate_id", e.AggregateId.String()).
-			Msg("event repository: loading unpublished event")
-	}
-
-	return unPublished, nil
-}
-
-func (r *inMemoryEventRepository) MarkAs(_ context.Context, asPublished bool, events ...eventsourcing.EventInternal) error {
-	r.mtx.Lock()
-	defer r.mtx.Unlock()
-
-	log.Debug().
-		Int("nb_events", len(events)).
-		Bool("published", asPublished).
-		Msg("marking events as")
-	for _, e := range events {
-		for _, me := range r.outbox {
-			if me.EventId == e.EventId {
-				log.Debug().
-					Str("event_id", me.EventId.String()).
-					Str("event_type", string(me.EventType)).
-					Str("aggregate_type", string(me.AggregateType)).
-					Bool("published", asPublished).
-					Msg("event repository: marking event as")
-				me.EventPublished = asPublished
-			}
-		}
-	}
-
-	return nil
 }

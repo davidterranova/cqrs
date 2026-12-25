@@ -16,12 +16,11 @@ Conventions for this repository. Usage and examples: [README.md](README.md); dia
 
 ## Layout and import direction
 
-- `eventsourcing/`: core (aggregates, events, commands, event store, registry, cache, publisher).
+- `eventsourcing/`: core (aggregates, events, commands, event store, registry, cache, deliveries, projector).
   - `eventrepository/`: in-memory and Postgres (gorm) repositories.
-  - `eventstream/`: in-memory event stream.
-- `readmodel/`: generic in-memory read model and event handler.
+- `readmodel/`: generic in-memory read model and idempotent event handler.
 - `cqrs` (root package, `cqrs.go`, `config.go`): `cqrs.New(ctx, cqrs.Config[T])` wires one aggregate type
-  (registry, store, command handler, publisher, optional in-memory read model). Its unit test is `cqrs_test.go`.
+  (registry, store, command handler, optional in-memory read model and its projector). Its unit test is `cqrs_test.go`.
 - `pg/`: Postgres connection (`DBConfig`, `Open`), setup in code (`pg.Setup`, `CreateSchema`, `Migrations`:
   schema creation, then the library migration set in a configurable schema, each set with its own history
   table `schema_migrations_<key>`), docker bootstrap (`pg/bootstrap/`, copied into the `db` image).
@@ -35,7 +34,7 @@ Conventions for this repository. Usage and examples: [README.md](README.md); dia
     against the Postgres of `docker-compose.yml`.
 - `xhttp/`: HTTP server, JSON, query and CORS helpers. `xlogs/`: logger setup. `xstrings/`: string helpers.
 - Imports go one way: `admin` -> `cqrs`/`eventsourcing`/`xhttp`;
-  `cqrs` -> `eventsourcing`/`eventsourcing/eventstream`/`readmodel`; `readmodel` -> `eventsourcing`;
+  `cqrs` -> `eventsourcing`/`readmodel`; `readmodel` -> `eventsourcing`;
   `eventsourcing/*` subpackages -> `eventsourcing`; `eventsourcing/eventrepository` -> `pg` (schema name
   check); `pg` -> `xstrings`. `eventsourcing` imports no
   other package of this module; the `x*` packages import none. No cycles, no upward imports.

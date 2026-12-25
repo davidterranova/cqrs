@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -47,7 +48,9 @@ func serve(ctx context.Context) error {
 	if _, err := createBook(ctx, svc.books.CommandHandler, issuer, "Dune"); err != nil {
 		return fmt.Errorf("failed to create book: %w", err)
 	}
-	if _, err := createMember(ctx, svc.members.CommandHandler, issuer, "Ada", "ada@example.com"); err != nil {
+	_, err = createMember(ctx, svc.members.CommandHandler, issuer, "Ada", "ada@example.com")
+	// the email is unique: from the second start on, Ada is already there
+	if err != nil && !errors.Is(err, eventsourcing.ErrUniqueValueTaken) {
 		return fmt.Errorf("failed to create member: %w", err)
 	}
 
@@ -63,7 +66,7 @@ type service struct {
 }
 
 // run sets up Postgres in the given schema, wires the two aggregate types over one repository
-// and mounts their admin APIs on one router. The publishers run until ctx is done.
+// and mounts their admin APIs on one router. ctx bounds what they start.
 func run(ctx context.Context, cfg pg.DBConfig, schema string) (*service, error) {
 	// creates the schema when it is missing, then applies the library migrations in it
 	if err := pg.Setup(ctx, cfg, schema); err != nil {
@@ -81,27 +84,20 @@ func run(ctx context.Context, cfg pg.DBConfig, schema string) (*service, error) 
 		return nil, fmt.Errorf("failed to create the event repository: %w", err)
 	}
 
-	// one cqrs.New call per aggregate type; each publisher only reads the outbox entries of its own type.
-	// With PublisherBackoff false the publisher would poll the database with no pause.
+	// one cqrs.New call per aggregate type
 	books, err := cqrs.New(ctx, cqrs.Config[Book]{
-		Repository:         repo,
-		AggregateFactory:   NewBook,
-		Events:             bookEvents(),
-		Outbox:             true,
-		PublisherBatchSize: 10,
-		PublisherBackoff:   true,
+		Repository:       repo,
+		AggregateFactory: NewBook,
+		Events:           bookEvents(),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to wire the book stack: %w", err)
 	}
 
 	members, err := cqrs.New(ctx, cqrs.Config[Member]{
-		Repository:         repo,
-		AggregateFactory:   NewMember,
-		Events:             memberEvents(),
-		Outbox:             true,
-		PublisherBatchSize: 10,
-		PublisherBackoff:   true,
+		Repository:       repo,
+		AggregateFactory: NewMember,
+		Events:           memberEvents(),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to wire the member stack: %w", err)

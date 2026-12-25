@@ -53,7 +53,7 @@ func aggregateMatcherTestAggregateValue(value *int) AggregateMatcher[testAggrega
 //nolint:funlen
 func TestInMemoryReadModelEventMatcher(t *testing.T) {
 	ctx := context.Background()
-	rm := NewInMemoryReadModel(nil, newTestAggregate, eventTypeNil, eventTypeNil)
+	rm := NewInMemoryReadModel(newTestAggregate, eventTypeNil, eventTypeNil)
 
 	aggs := []*testAggregate{
 		newTestAggregateWithValue(1),
@@ -139,7 +139,7 @@ type evtTestAggregateCreated struct {
 	*eventsourcing.EventBase[testAggregate]
 }
 
-func newEvtTestAggregateCreated(aggregateId uuid.UUID, issuedBy eventsourcing.User) *evtTestAggregateCreated {
+func newEvtTestAggregateCreated(aggregateId uuid.UUID, issuedBy eventsourcing.User, version int) *evtTestAggregateCreated {
 	return &evtTestAggregateCreated{
 		EventBase: eventsourcing.NewEventBaseFromRepository[testAggregate](
 			uuid.New(),
@@ -148,7 +148,7 @@ func newEvtTestAggregateCreated(aggregateId uuid.UUID, issuedBy eventsourcing.Us
 			time.Now().UTC(),
 			testAggregateAggregateType,
 			aggregateId,
-			0,
+			version,
 		),
 	}
 }
@@ -164,7 +164,7 @@ type evtTestAggregateValueSet struct {
 	value int
 }
 
-func newEvtTestAggregateValueSet(aggregateId uuid.UUID, issuedBy eventsourcing.User, value int) *evtTestAggregateValueSet {
+func newEvtTestAggregateValueSet(aggregateId uuid.UUID, issuedBy eventsourcing.User, version, value int) *evtTestAggregateValueSet {
 	return &evtTestAggregateValueSet{
 		EventBase: eventsourcing.NewEventBaseFromRepository[testAggregate](
 			uuid.New(),
@@ -173,7 +173,7 @@ func newEvtTestAggregateValueSet(aggregateId uuid.UUID, issuedBy eventsourcing.U
 			time.Now().UTC(),
 			testAggregateAggregateType,
 			aggregateId,
-			0,
+			version,
 		),
 		value: value,
 	}
@@ -187,22 +187,33 @@ func (e evtTestAggregateValueSet) Apply(a *testAggregate) error {
 }
 
 func TestInMemoryReadModelHandleEvent(t *testing.T) {
-	rm := NewInMemoryReadModel(nil, newTestAggregate, evtTypeTestAggregateCreated, eventTypeNil)
+	rm := NewInMemoryReadModel(newTestAggregate, evtTypeTestAggregateCreated, eventTypeNil)
 
 	// issuer := domain.NewUser()
 	aggregateId1 := uuid.New()
 	aggregateId2 := uuid.New()
 	events := []eventsourcing.Event[testAggregate]{
-		newEvtTestAggregateCreated(aggregateId1, nil),
-		newEvtTestAggregateValueSet(aggregateId1, nil, 1),
-		newEvtTestAggregateValueSet(aggregateId1, nil, 2),
-		newEvtTestAggregateCreated(aggregateId2, nil),
-		newEvtTestAggregateValueSet(aggregateId2, nil, 5),
+		newEvtTestAggregateCreated(aggregateId1, nil, 0),
+		newEvtTestAggregateValueSet(aggregateId1, nil, 1, 1),
+		newEvtTestAggregateValueSet(aggregateId1, nil, 2, 2),
+		newEvtTestAggregateCreated(aggregateId2, nil, 0),
+		newEvtTestAggregateValueSet(aggregateId2, nil, 1, 5),
 	}
 
 	for _, e := range events {
-		rm.HandleEvent(e)
+		require.NoError(t, rm.HandleEvent(context.Background(), e))
 	}
+
+	t.Run("an event delivered again changes nothing", func(t *testing.T) {
+		require.NoError(t, rm.HandleEvent(context.Background(), events[0]))
+		require.NoError(t, rm.HandleEvent(context.Background(), events[1]))
+	})
+
+	t.Run("an event that cannot be applied is reported", func(t *testing.T) {
+		err := rm.HandleEvent(context.Background(), newEvtTestAggregateValueSet(uuid.New(), nil, 1, 1))
+
+		assert.ErrorIs(t, err, ErrNotFound)
+	})
 
 	t.Run("check number of aggregates", func(t *testing.T) {
 		assert.Len(t, rm.aggregates, 2)

@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"strings"
 
 	"github.com/davidterranova/cqrs"
 	"github.com/davidterranova/cqrs/eventsourcing"
@@ -53,6 +56,14 @@ func (e EvtMemberCreated) Apply(m *Member) error {
 	m.email = e.Email
 
 	return nil
+}
+
+// UniqueClaims makes the save fail when another member has the email.
+func (e EvtMemberCreated) UniqueClaims() []eventsourcing.UniqueValue {
+	// matched exactly, so normalised first; for real personal data, use a keyed hash
+	hash := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(e.Email))))
+
+	return []eventsourcing.UniqueValue{{Scope: "member.email", Value: hex.EncodeToString(hash[:])}}
 }
 
 func memberEvents() []cqrs.EventRegistration[Member] {
