@@ -50,7 +50,7 @@ Delivery is the only way to feed read models, in memory and on PostgreSQL. The e
 ## Iterations
 Each is one PR: failing test and change together, lint and `make test` green. A breaking change is called out in the PR, and the first one updates the repository's `CLAUDE.md` rule against them.
 
-**WP1, ordering.** `pg_event_repository.go`: order `Get`. The publisher's ordering and batch size defects disappear with it in WP4a.
+**WP1, ordering.** `pg_event_repository.go`: order `Get`. The publisher's ordering and batch size defects are fixed too, until WP4a removes it.
 Test: save version 2 before version 1, expect 1 then 2.
 
 **WP2, version conflict.** Unique constraint in a clean initial migration (the former `pg/migrations` set and its adoption code are deleted), `ErrVersionConflict`, same rule in the in-memory repository.
@@ -69,9 +69,9 @@ Registration must not race with writes: `Save` locks the consumer table in `SHAR
 ## Status
 | WP | What | Depends on | Branch | Status | PR |
 |---|---|---|---|---|---|
-| 1 | Ordering | | | to do | |
-| 2 | Version conflict | | | to do | |
-| 3 | Cache removal | | | to do | |
+| 1 | Ordering | | `fix/event-order` | in review | #48 |
+| 2 | Version conflict | | `fix/version-conflict` | in review | #49 |
+| 3 | Cache removal | | `fix/remove-cache` | in review | #50 |
 | 4a | Delivery | 1, 2, 3 | | to do | |
 | 4b | Operations | 4a | | to do | |
 | 5 | Unique values | 4a | | to do | |
