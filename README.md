@@ -522,6 +522,14 @@ func (e EvtMemberCreated) Apply(m *Member) error {
 	return nil
 }
 
+// UniqueClaims makes the save fail when another member has the email.
+func (e EvtMemberCreated) UniqueClaims() []eventsourcing.UniqueValue {
+	// matched exactly, so normalised first; for real personal data, use a keyed hash
+	hash := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(e.Email))))
+
+	return []eventsourcing.UniqueValue{{Scope: "member.email", Value: hex.EncodeToString(hash[:])}}
+}
+
 func memberEvents() []cqrs.EventRegistration[Member] {
 	return []cqrs.EventRegistration[Member]{
 		{Type: EvtTypeMemberCreated, Sample: &EvtMemberCreated{}},
@@ -596,7 +604,9 @@ func serve(ctx context.Context) error {
 	if _, err := createBook(ctx, svc.books.CommandHandler, issuer, "Dune"); err != nil {
 		return fmt.Errorf("failed to create book: %w", err)
 	}
-	if _, err := createMember(ctx, svc.members.CommandHandler, issuer, "Ada", "ada@example.com"); err != nil {
+	_, err = createMember(ctx, svc.members.CommandHandler, issuer, "Ada", "ada@example.com")
+	// the email is unique: from the second start on, Ada is already there
+	if err != nil && !errors.Is(err, eventsourcing.ErrUniqueValueTaken) {
 		return fmt.Errorf("failed to create member: %w", err)
 	}
 

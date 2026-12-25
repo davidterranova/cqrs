@@ -11,3 +11,7 @@ import (
 func TestInMemoryEventRepositoryDelivery(t *testing.T) {
 	testDelivery(t, eventrepository.NewInMemoryEventRepository())
 }
+
+func TestInMemoryEventRepositoryReadModel(t *testing.T) {
+	testReadModel(t, eventrepository.NewInMemoryEventRepository())
+}

@@ -141,33 +141,34 @@ func second[T any](_ T, err error) error { return err }
 
 func testRegisterDuringWrites(t *testing.T, c deliveryCase) {
 	t.Helper()
-	const writes = 30
 	late := eventsourcing.Consumer{Name: uuid.NewString(), AggregateType: c.consumer.AggregateType}
-	ids := make([]uuid.UUID, writes)
+	started, registered := make(chan struct{}), make(chan struct{})
 	var wg sync.WaitGroup
-	registered := make(chan struct{})
 	var after []uuid.UUID
-	for i := range ids {
-		ids[i] = uuid.New()
-		if i == writes/2 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				defer close(registered)
-				assert.NoError(t, c.repo.Register(context.Background(), late))
-			}()
-		}
-		select {
-		case <-registered:
-			after = append(after, ids[i])
-		default:
-		}
-		wg.Add(1)
-		go func(id uuid.UUID) {
-			defer wg.Done()
+	wg.Add(1)
+	// writes before, during and after the registration
+	go func() {
+		defer wg.Done()
+		for i := 0; len(after) < 10; i++ {
+			id := uuid.New()
+			var done bool
+			select {
+			case <-registered:
+				done = true
+			default:
+			}
 			c.save(t, id, 0)
-		}(ids[i])
-	}
+			if done {
+				after = append(after, id)
+			}
+			if i == 5 {
+				close(started)
+			}
+		}
+	}()
+	<-started
+	require.NoError(t, c.repo.Register(context.Background(), late))
+	close(registered)
 	wg.Wait()
 
 	// every write started after the registration returned is delivered to the late consumer
@@ -175,6 +176,7 @@ func testRegisterDuringWrites(t *testing.T, c deliveryCase) {
 	for _, r := range (deliveryCase{repo: c.repo, consumer: late}).drain(t, eventsourcing.RetryPolicy{}, nil) {
 		got[r.aggregateId] = true
 	}
+	require.Len(t, after, 10)
 	for _, id := range after {
 		assert.True(t, got[id], "event of %s", id)
 	}

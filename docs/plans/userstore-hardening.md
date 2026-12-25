@@ -33,19 +33,19 @@ Names are indicative; signatures are fixed in each iteration's PR.
 Delivery is the only way to feed read models, in memory and on PostgreSQL. The event store and the delivery queue are separate interfaces.
 
 ## Acceptance criteria
-- [ ] Two concurrent commands on the same version: one succeeds, one gets `ErrVersionConflict` (integration test)
-- [ ] Events saved out of order are loaded and published by version (integration test)
-- [ ] After a failed save, the next load shows only stored events (unit test)
-- [ ] No outbox publisher or former migration set is left
-- [ ] A handler that fails then recovers receives every event, in order (integration test)
-- [ ] A permanently failing event blocks its aggregate and no other (integration test)
-- [ ] A worker killed between its update and the acknowledgement causes no double effect (integration test)
-- [ ] Two workers never process one aggregate at the same time (integration test)
-- [ ] A consumer registered during writes misses no event (integration test)
-- [ ] A rebuilt read model equals the live one (integration test)
-- [ ] Two concurrent claims of one value: one succeeds (integration test)
-- [ ] An empty database is set up by one migration set (`make test`)
-- [ ] README and `examples/` cover the new API
+- [x] Two concurrent commands on the same version: one succeeds, one gets `ErrVersionConflict` (integration test)
+- [x] Events saved out of order are loaded and published by version (integration test)
+- [x] After a failed save, the next load shows only stored events (unit test)
+- [x] No outbox publisher or former migration set is left
+- [x] A handler that fails then recovers receives every event, in order (integration test)
+- [x] A permanently failing event blocks its aggregate and no other (integration test)
+- [x] A worker killed between its update and the acknowledgement causes no double effect (integration test)
+- [x] Two workers never process one aggregate at the same time (integration test)
+- [x] A consumer registered during writes misses no event (integration test)
+- [x] A rebuilt read model equals the live one (integration test)
+- [x] Two concurrent claims of one value: one succeeds (integration test)
+- [x] An empty database is set up by one migration set (`make test`)
+- [x] README and `examples/` cover the new API
 
 ## Iterations
 Each is one PR: failing test and change together, lint and `make test` green. A breaking change is called out in the PR, and the first one updates the repository's `CLAUDE.md` rule against them.
@@ -75,7 +75,8 @@ Registration must not race with writes: `Save` locks the consumer table in `SHAR
 | 4a | Delivery | 1, 2, 3 | `feat/userstore-hardening-wp4a-delivery`, `-wiring` | done | #52, #53 |
 | 4b | Operations | 4a | `feat/userstore-hardening-wp4b-operations` | done | #54 |
 | 5 | Unique values | 4a | `feat/userstore-hardening-wp5-unique-values` | done | #55 |
-| 6 | Strong read | 3 | `feat/userstore-hardening-wp6-strong-read` | in review | |
+| 6 | Strong read | 3 | `feat/userstore-hardening-wp6-strong-read` | done | #56 |
+| 7 | Acceptance check | 1 to 6 | `feat/userstore-hardening-wp7-acceptance` | in review | |
 
 ## Branch rules
 - WP1 to WP3 are fixes: one branch each from `main`, PR into `main`
