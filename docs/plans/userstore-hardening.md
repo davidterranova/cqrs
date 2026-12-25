@@ -76,7 +76,7 @@ Registration must not race with writes: `Save` locks the consumer table in `SHAR
 | 4b | Operations | 4a | `feat/userstore-hardening-wp4b-operations` | done | #54 |
 | 5 | Unique values | 4a | `feat/userstore-hardening-wp5-unique-values` | done | #55 |
 | 6 | Strong read | 3 | `feat/userstore-hardening-wp6-strong-read` | done | #56 |
-| 7 | Acceptance check | 1 to 6 | `feat/userstore-hardening-wp7-acceptance` | in review | |
+| 7 | Acceptance check | 1 to 6 | `feat/userstore-hardening-wp7-acceptance` | done | #57 |
 
 ## Branch rules
 - WP1 to WP3 are fixes: one branch each from `main`, PR into `main`
