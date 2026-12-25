@@ -73,7 +73,13 @@ func (r pgEventRepository) Save(ctx context.Context, events ...eventsourcing.Eve
 		}
 
 		for _, event := range events {
-			log.Debug().Str("type", event.EventType.String()).Interface("event", event).Msg("stored event")
+			// never the data nor the claimed values: they can be personal data
+			log.Debug().
+				Str("type", event.EventType.String()).
+				Str("aggregate_type", string(event.AggregateType)).
+				Str("aggregate_id", event.AggregateId.String()).
+				Int("aggregate_version", event.AggregateVersion).
+				Msg("stored event")
 		}
 
 		if err := applyUniqueValues(tx, events); err != nil {
