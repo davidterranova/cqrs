@@ -364,6 +364,12 @@ takes a `(scope, value)` for its aggregate in the transaction that saves it, so 
 of value releases the old one and claims the new one in one event, and a deletion releases it. Values are stored
 outside the events and matched exactly: normalise them first, and give a keyed hash for personal data.
 
+## Reading from the write model
+
+Read models lag behind writes. When one aggregate must be current, `stack.CommandHandler.ReadAggregate(ctx, id)`
+rebuilds it from its stored events, or returns `ErrAggregateNotFound`. It costs a query and a replay at each call,
+and answers by id only.
+
 ## Integrating into an existing service
 
 The program in [examples/service](./examples/service) adds the library to a service that already has a Postgres

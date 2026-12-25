@@ -11,11 +11,21 @@ import (
 
 // CommandHandler should be used by the application to handle commands
 type CommandHandler[T Aggregate] interface {
+	AggregateReader[T]
+
 	// HandleCommand is the global command handler that should be called by the application
 	HandleCommand(ctx context.Context, cmd Command[T]) (*T, error)
 
 	// HydrateAggregate an aggregate from all its events (internal)
 	HydrateAggregate(ctx context.Context, aggregateType AggregateType, aggregateId uuid.UUID) (*T, error)
+}
+
+// AggregateReader reads one aggregate from the write model, for a caller that cannot accept the delay of a
+// read model. It costs a query and a replay of the events at each call: lists and searches belong to read models.
+type AggregateReader[T Aggregate] interface {
+	// ReadAggregate returns the aggregate with every event stored so far, deleted aggregates included,
+	// or ErrAggregateNotFound when it has none
+	ReadAggregate(ctx context.Context, aggregateId uuid.UUID) (*T, error)
 }
 
 // InternalCommandHandler should be used by the framework to handle commands (internal)
@@ -124,6 +134,24 @@ func (h *commandHandler[T]) HydrateAggregate(ctx context.Context, aggregateType 
 	}
 
 	return h.HydrateAggregateFromEvents(ctx, aggregateType, events...)
+}
+
+func (h *commandHandler[T]) ReadAggregate(ctx context.Context, aggregateId uuid.UUID) (*T, error) {
+	aggregateType, err := h.aggregateType()
+	if err != nil {
+		return nil, fmt.Errorf("failed to read aggregate %s: %w", aggregateId, err)
+	}
+
+	aggregate, err := h.HydrateAggregate(ctx, aggregateType, aggregateId)
+	if err != nil {
+		return nil, err
+	}
+	// without events the factory's aggregate is returned untouched
+	if (*aggregate).AggregateId() == uuid.Nil {
+		return nil, fmt.Errorf("%w: %s %s", ErrAggregateNotFound, aggregateType, aggregateId)
+	}
+
+	return aggregate, nil
 }
 
 type historyKey struct {
