@@ -19,12 +19,19 @@ type inMemoryEventRepository struct {
 	// outbox for unpublished events
 	outbox []*eventsourcing.EventInternal
 	mtx    sync.RWMutex
+
+	consumers  map[string]eventsourcing.AggregateType
+	deliveries []*delivery
+	// claimed holds the deliveries being handled
+	claimed map[*delivery]bool
 }
 
-func NewInMemoryEventRepository() eventsourcing.EventRepository {
+func NewInMemoryEventRepository() *inMemoryEventRepository {
 	return &inMemoryEventRepository{
 		aggregateEvents: make(map[uuid.UUID][]*eventsourcing.EventInternal),
 		outbox:          make([]*eventsourcing.EventInternal, 0),
+		consumers:       make(map[string]eventsourcing.AggregateType),
+		claimed:         make(map[*delivery]bool),
 	}
 }
 
@@ -56,6 +63,7 @@ func (r *inMemoryEventRepository) Save(_ context.Context, publishOutbox bool, ev
 
 		// outbox
 		r.outbox = append(r.outbox, &e)
+		r.queueDeliveries(&e)
 	}
 
 	return nil

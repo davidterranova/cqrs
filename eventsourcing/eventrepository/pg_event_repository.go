@@ -85,6 +85,10 @@ func (r pgEventRepository) Save(ctx context.Context, publishOutbox bool, events 
 			log.Debug().Str("type", event.EventType.String()).Interface("event", event).Msg("stored event")
 		}
 
+		if err := queueDeliveries(tx, events); err != nil {
+			return err
+		}
+
 		if !publishOutbox {
 			return nil
 		}
