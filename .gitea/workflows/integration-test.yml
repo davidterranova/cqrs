@@ -7,10 +7,18 @@ on:
 jobs:
   integration:
     runs-on: ubuntu-latest
+    env:
+      # The runner's jobs share one Docker daemon. With the default project name (the directory), the push run and
+      # the pull request run of a commit share their containers, and the first to finish removes the other's db.
+      COMPOSE_PROJECT_NAME: cqrs-${{ github.run_id }}
     steps:
       - uses: actions/checkout@v3
       - name: Integration test
         # Starts Postgres, applies pg/migrations, runs unit and integration tests in Docker.
-        # Needs Docker and Docker Compose on the runner. Same job as .github/workflows/integration-test.yml:
+        # Needs Docker and Docker Compose on the runner. Same test as .github/workflows/integration-test.yml:
         # Gitea ignores .github/workflows while .gitea/workflows exists.
         run: make test TEST_VERBOSE=-v
+      - name: Clean up
+        # No later run reuses this project name, so nothing else removes what a failed run leaves, nor the images.
+        if: always()
+        run: docker compose down --volumes --remove-orphans --rmi local
