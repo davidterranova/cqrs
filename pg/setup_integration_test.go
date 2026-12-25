@@ -43,12 +43,12 @@ func TestSetupDefaultSchema(t *testing.T) {
 	assert.True(t, tableExists(t, db, "eventstore", "events_deliveries"))
 	assert.False(t, tableExists(t, db, "eventstore", "schema_migrations"))
 	assert.True(t, tableExists(t, db, "eventstore", libraryHistory))
-	assert.Equal(t, 4, historyVersion(t, db, "eventstore", libraryHistory))
+	assert.Equal(t, 5, historyVersion(t, db, "eventstore", libraryHistory))
 
 	t.Run("an up to date database is left as it is", func(t *testing.T) {
 		require.NoError(t, pg.Setup(ctx, cfg, ""))
 
-		assert.Equal(t, 4, historyVersion(t, db, "eventstore", libraryHistory))
+		assert.Equal(t, 5, historyVersion(t, db, "eventstore", libraryHistory))
 		assert.Equal(t, 1, countRows(t, db, "eventstore", libraryHistory))
 	})
 }
@@ -103,7 +103,7 @@ func TestSetupAppliesSetsInOrderWithTheirOwnHistory(t *testing.T) {
 
 	require.NoError(t, m.Setup(ctx, cfg, "orders"))
 
-	wantVersions := map[string]int{libraryHistory: 4, "schema_migrations_a": 1, "schema_migrations_b": 1}
+	wantVersions := map[string]int{libraryHistory: 5, "schema_migrations_a": 1, "schema_migrations_b": 1}
 	for history, version := range wantVersions {
 		assert.True(t, tableExists(t, db, "orders", history), history)
 		assert.Equal(t, version, historyVersion(t, db, "orders", history), history)
@@ -152,7 +152,7 @@ func TestSetupConcurrently(t *testing.T) {
 		assert.NoError(t, err)
 	}
 	assert.Equal(t, 1, countRows(t, db, "orders", libraryHistory))
-	assert.Equal(t, 4, historyVersion(t, db, "orders", libraryHistory))
+	assert.Equal(t, 5, historyVersion(t, db, "orders", libraryHistory))
 	assert.Equal(t, 1, historyVersion(t, db, "orders", "schema_migrations_a"))
 }
 

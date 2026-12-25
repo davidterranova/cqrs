@@ -17,7 +17,12 @@ type delivery struct {
 	event    *eventsourcing.EventInternal
 	attempts int
 	dueAt    time.Time
+	queuedAt time.Time
 	failed   bool
+}
+
+func newDelivery(consumer string, event *eventsourcing.EventInternal) *delivery {
+	return &delivery{consumer: consumer, event: event, queuedAt: time.Now()}
 }
 
 func (r *inMemoryEventRepository) Register(_ context.Context, consumers ...eventsourcing.Consumer) error {
@@ -49,13 +54,13 @@ func (r *inMemoryEventRepository) Requeue(_ context.Context, aggregateType event
 		var queued []string
 		for _, d := range r.deliveries {
 			if d.event.EventId == event.EventId {
-				d.attempts, d.dueAt, d.failed = 0, time.Time{}, false
+				d.attempts, d.dueAt, d.queuedAt, d.failed = 0, time.Time{}, time.Now(), false
 				queued = append(queued, d.consumer)
 			}
 		}
 		for name, consumed := range r.consumers {
 			if consumed == aggregateType && !slices.Contains(queued, name) {
-				r.deliveries = append(r.deliveries, &delivery{consumer: name, event: event})
+				r.deliveries = append(r.deliveries, newDelivery(name, event))
 			}
 		}
 	}
@@ -67,7 +72,7 @@ func (r *inMemoryEventRepository) Requeue(_ context.Context, aggregateType event
 func (r *inMemoryEventRepository) queueDeliveries(event *eventsourcing.EventInternal) {
 	for name, aggregateType := range r.consumers {
 		if aggregateType == event.AggregateType {
-			r.deliveries = append(r.deliveries, &delivery{consumer: name, event: event})
+			r.deliveries = append(r.deliveries, newDelivery(name, event))
 		}
 	}
 }
@@ -83,6 +88,7 @@ func (r *inMemoryEventRepository) Deliver(ctx context.Context, consumer string, 
 	r.mtx.Lock()
 	defer r.mtx.Unlock()
 	delete(r.claimed, d)
+	r.released.Broadcast()
 
 	switch {
 	case ctx.Err() != nil:
@@ -102,6 +108,10 @@ func (r *inMemoryEventRepository) Deliver(ctx context.Context, consumer string, 
 func (r *inMemoryEventRepository) claim(consumer string) *delivery {
 	r.mtx.Lock()
 	defer r.mtx.Unlock()
+
+	if r.paused[consumer] {
+		return nil
+	}
 
 	now := time.Now()
 	var next *delivery

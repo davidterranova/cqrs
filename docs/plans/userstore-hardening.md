@@ -69,11 +69,11 @@ Registration must not race with writes: `Save` locks the consumer table in `SHAR
 ## Status
 | WP | What | Depends on | Branch | Status | PR |
 |---|---|---|---|---|---|
-| 1 | Ordering | | `fix/event-order` | in review | #48 |
-| 2 | Version conflict | | `fix/version-conflict` | in review | #49 |
-| 3 | Cache fix | | `fix/cache-state` | in review | #51 |
-| 4a | Delivery | 1, 2, 3 | `feat/userstore-hardening-wp4a-delivery`, `-wiring` | in review | #52, wiring |
-| 4b | Operations | 4a | | to do | |
+| 1 | Ordering | | `fix/event-order` | done | #48 |
+| 2 | Version conflict | | `fix/version-conflict` | done | #49 |
+| 3 | Cache fix | | `fix/cache-state` | done | #51 |
+| 4a | Delivery | 1, 2, 3 | `feat/userstore-hardening-wp4a-delivery`, `-wiring` | done | #52, #53 |
+| 4b | Operations | 4a | `feat/userstore-hardening-wp4b-operations` | in review | |
 | 5 | Unique values | 4a | | to do | |
 | 6 | Strong read | 3 | | to do | |
 

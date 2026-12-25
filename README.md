@@ -343,8 +343,13 @@ event to its handler; the delivery is removed only once the handler returns no e
 - **Workers**: several projectors of one consumer, in one process or many, share the work.
 - **Failures**: a failed event is retried with the backoff of its `RetryPolicy` and holds back the later events of
   its aggregate, not the other aggregates. With `MaxAttempts`, it is then marked failed and kept.
-- **A new consumer** receives the events saved from its registration on. Nothing removes a consumer: deliveries of
-  one that no projector runs pile up.
+- **A new consumer** receives the events saved from its registration on; `Backfill` queues the stored ones too.
+  Backfill it before starting its projector.
+- **Rebuild**: `Pause` the consumer, empty the read model and the versions it recorded, then `Backfill`, which
+  resumes it.
+- **Operations**: `Stats` gives the pending and failed deliveries and the age of the oldest pending one,
+  `RetryFailed` retries what was given up, `Unregister` removes a consumer. Unregister those no projector runs
+  any more: their deliveries pile up.
 - **Again**: `POST /v1/aggregates/{aggregate_id}:republish` (or `Requeue`) delivers the events of an aggregate once
   more, failed ones included.
 

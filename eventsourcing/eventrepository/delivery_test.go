@@ -188,6 +188,8 @@ func testDeliveryWorkersAndConsumers(t *testing.T, repo queueRepository) {
 		assert.ElementsMatch(t, []received{{done, 0}, {failed, 0}, {failed, 1}}, c.drain(t, policy, nil))
 	})
 
+	testConsumerOperations(t, repo)
+
 	t.Run("a consumer keeps its aggregate type", func(t *testing.T) {
 		c := newDeliveryCase(t, repo)
 
