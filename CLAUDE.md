@@ -4,7 +4,7 @@ Conventions for this repository. Usage and examples: [README.md](README.md); dia
 
 ## What this is
 
-`github.com/davidterranova/cqrs`: a generic Go library (Go 1.21, generics) for CQRS and event sourcing.
+`github.com/davidterranova/cqrs`: a generic Go library (Go 1.26, generics) for CQRS and event sourcing.
 
 - Public API = every exported identifier in `cqrs` (root), `eventsourcing`, `readmodel`, `pg`, `xhttp`, `xlogs`,
   `xstrings` and `admin` (the README examples must keep compiling against it).
