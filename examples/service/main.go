@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -47,7 +48,9 @@ func serve(ctx context.Context) error {
 	if _, err := createBook(ctx, svc.books.CommandHandler, issuer, "Dune"); err != nil {
 		return fmt.Errorf("failed to create book: %w", err)
 	}
-	if _, err := createMember(ctx, svc.members.CommandHandler, issuer, "Ada", "ada@example.com"); err != nil {
+	_, err = createMember(ctx, svc.members.CommandHandler, issuer, "Ada", "ada@example.com")
+	// the email is unique: from the second start on, Ada is already there
+	if err != nil && !errors.Is(err, eventsourcing.ErrUniqueValueTaken) {
 		return fmt.Errorf("failed to create member: %w", err)
 	}
 

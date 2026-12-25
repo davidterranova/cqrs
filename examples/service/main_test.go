@@ -45,6 +45,19 @@ func TestRun(t *testing.T) {
 	assert.Equal(t, "Ada", member.Name())
 	assert.Equal(t, "ada@example.com", member.Email())
 
+	t.Run("an email belongs to one member", func(t *testing.T) {
+		_, err := createMember(ctx, svc.members.CommandHandler, issuer, "Other Ada", " ADA@example.com")
+
+		require.ErrorIs(t, err, eventsourcing.ErrUniqueValueTaken)
+	})
+
+	t.Run("a member is read from the write model", func(t *testing.T) {
+		read, err := svc.members.CommandHandler.ReadAggregate(ctx, member.AggregateId())
+
+		require.NoError(t, err)
+		assert.Equal(t, "Ada", read.Name())
+	})
+
 	t.Run("each prefix lists the events of its aggregate type", func(t *testing.T) {
 		books := listEvents(t, svc, "/books/v1/events?aggregate_type=book")
 		require.Len(t, books, 1)

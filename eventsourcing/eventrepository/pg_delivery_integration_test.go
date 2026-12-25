@@ -21,6 +21,13 @@ func TestPGEventRepositoryDelivery(t *testing.T) {
 	testDelivery(t, repo)
 }
 
+func TestPGEventRepositoryReadModel(t *testing.T) {
+	repo, err := eventrepository.NewPGEventRepository(testDB(t), "")
+	require.NoError(t, err)
+
+	testReadModel(t, repo)
+}
+
 // A write holds the consumers until it commits: a registration cannot slip between its events and their deliveries.
 func TestPGEventRepositoryRegisterWaitsForWriters(t *testing.T) {
 	db := testDB(t)
