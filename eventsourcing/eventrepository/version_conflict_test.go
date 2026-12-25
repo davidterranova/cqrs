@@ -25,7 +25,7 @@ func testVersionConflict(t *testing.T, repo eventsourcing.EventRepository) {
 			EventId:          uuid.New(),
 			EventIssuedAt:    time.Now().UTC(),
 			EventIssuedBy:    uuid.NewString(),
-			EventType:        "created",
+			EventType:        evtCreated,
 			EventData:        []byte(`{}`),
 			AggregateId:      aggregateId,
 			AggregateType:    aggregateType,

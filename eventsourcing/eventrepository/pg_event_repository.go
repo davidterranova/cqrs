@@ -76,6 +76,10 @@ func (r pgEventRepository) Save(ctx context.Context, events ...eventsourcing.Eve
 			log.Debug().Str("type", event.EventType.String()).Interface("event", event).Msg("stored event")
 		}
 
+		if err := applyUniqueValues(tx, events); err != nil {
+			return err
+		}
+
 		return queueDeliveries(tx, events)
 	})
 }

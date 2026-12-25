@@ -25,6 +25,7 @@ type inMemoryEventRepository struct {
 	// claimed holds the deliveries being handled
 	claimed map[*delivery]bool
 	paused  map[string]bool
+	unique  map[eventsourcing.UniqueValue]aggregateRef
 	// released signals the end of a handling
 	released *sync.Cond
 }
@@ -36,6 +37,7 @@ func NewInMemoryEventRepository() eventsourcing.EventRepository {
 		consumers:       make(map[string]eventsourcing.AggregateType),
 		claimed:         make(map[*delivery]bool),
 		paused:          make(map[string]bool),
+		unique:          make(map[eventsourcing.UniqueValue]aggregateRef),
 	}
 	r.released = sync.NewCond(&r.mtx)
 
@@ -50,9 +52,15 @@ func (r *inMemoryEventRepository) Save(_ context.Context, events ...eventsourcin
 	if err := r.checkVersions(events); err != nil {
 		return err
 	}
+	unique, err := r.uniqueValuesAfter(events)
+	if err != nil {
+		return err
+	}
+	r.unique = unique
 
 	for _, e := range events {
 		e := e
+		e.Claims, e.Releases = nil, nil
 		log.Debug().
 			Str("event_id", e.EventId.String()).
 			Str("event_type", string(e.EventType)).
