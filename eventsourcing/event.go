@@ -1,7 +1,6 @@
 package eventsourcing
 
 import (
-	"context"
 	"time"
 
 	"github.com/google/uuid"
@@ -24,14 +23,4 @@ type EventType string
 
 func (et EventType) String() string {
 	return string(et)
-}
-
-type IEventRepository interface {
-	Save(ctx context.Context, publishOutbox bool, events ...EventInternal) error
-	Get(ctx context.Context, filter EventQuery) ([]EventInternal, error)
-
-	// load events from outbox that have not been published yet
-	GetUnpublished(ctx context.Context, batchSize int) ([]EventInternal, error)
-	// MarkAs marks events as published / unpublished
-	MarkAs(ctx context.Context, asPublished bool, events ...EventInternal) error
 }

@@ -53,23 +53,14 @@ func (r pgEventRepository) inSchema(ctx context.Context, fn func(tx *gorm.DB) er
 	})
 }
 
-func (r pgEventRepository) Save(ctx context.Context, publishOutbox bool, events ...eventsourcing.EventInternal) error {
+func (r pgEventRepository) Save(ctx context.Context, events ...eventsourcing.EventInternal) error {
 	if len(events) == 0 {
 		return nil
 	}
 
 	pgEvents := make([]*pgEvent, 0, len(events))
-	outboxEntries := make([]*pgEventOutbox, 0, len(events))
-
 	for _, event := range events {
 		pgEvents = append(pgEvents, toPgEvent(event))
-
-		outboxEntries = append(outboxEntries, &pgEventOutbox{
-			EventId:          event.EventId,
-			Published:        event.EventPublished,
-			AggregateType:    string(event.AggregateType),
-			AggregateVersion: event.AggregateVersion,
-		})
 	}
 
 	return r.inSchema(ctx, func(tx *gorm.DB) error {
@@ -85,20 +76,7 @@ func (r pgEventRepository) Save(ctx context.Context, publishOutbox bool, events 
 			log.Debug().Str("type", event.EventType.String()).Interface("event", event).Msg("stored event")
 		}
 
-		if err := queueDeliveries(tx, events); err != nil {
-			return err
-		}
-
-		if !publishOutbox {
-			return nil
-		}
-
-		err = tx.Create(outboxEntries).Error
-		if err != nil {
-			return fmt.Errorf("failed to create events in event_outbox table: %w", err)
-		}
-
-		return nil
+		return queueDeliveries(tx, events)
 	})
 }
 
@@ -120,7 +98,6 @@ func (r pgEventRepository) Get(ctx context.Context, filter eventsourcing.EventQu
 				aggregateIdScope(filter.AggregateId()),
 				upToVersionScope(filter.UpToVersion()),
 				afterVersionScope(filter.AfterVersion()),
-				publishedScope(filter.Published()),
 				orderScope(filter.AggregateId()),
 			)
 
@@ -145,72 +122,6 @@ func (r pgEventRepository) Get(ctx context.Context, filter eventsourcing.EventQu
 	return events, nil
 }
 
-func (r pgEventRepository) GetUnpublished(ctx context.Context, aggregateType eventsourcing.AggregateType, batchSize int) ([]eventsourcing.EventInternal, error) {
-	var unpublishedEvents []pgEvent
-	err := r.inSchema(ctx, func(tx *gorm.DB) error {
-		var pgOutboxEntries []uuid.UUID
-		err := tx.
-			Model(&pgEventOutbox{}).
-			Where("published = ?", false).
-			Where("aggregate_type = ?", aggregateType).
-			Group("event_id").
-			Order("aggregate_version ASC").
-			Limit(batchSize).
-			Pluck("event_id", &pgOutboxEntries).
-			Error
-		if err != nil {
-			return fmt.Errorf("failed to load unpublished events from outbox: %w", err)
-		}
-
-		if len(pgOutboxEntries) == 0 {
-			return nil
-		}
-
-		err = tx.
-			Where("event_id IN ?", pgOutboxEntries).
-			Order("aggregate_version, aggregate_id").
-			Find(&unpublishedEvents).Error
-		if err != nil {
-			return fmt.Errorf("failed to load unpublished events: %w", err)
-		}
-
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	if len(unpublishedEvents) == 0 {
-		return nil, nil
-	}
-
-	for _, event := range unpublishedEvents {
-		log.Debug().
-			Str("event_type", event.EventType).
-			Str("event_id", event.EventId.String()).
-			Str("aggregate_type", string(event.AggregateType)).
-			Str("aggregate_id", event.AggregateId.String()).
-			Msg("loaded unpublished event")
-	}
-
-	return fromPgEventSlice(unpublishedEvents)
-}
-
-func (r pgEventRepository) MarkAs(ctx context.Context, asPublished bool, events ...eventsourcing.EventInternal) error {
-	if len(events) == 0 {
-		return nil
-	}
-
-	var eventIds []uuid.UUID
-	for _, event := range events {
-		eventIds = append(eventIds, event.EventId)
-	}
-
-	return r.inSchema(ctx, func(tx *gorm.DB) error {
-		return tx.Model(&pgEventOutbox{}).Where("event_id IN ?", eventIds).Update("published", asPublished).Error
-	})
-}
-
 // orderScope sorts the events of one aggregate by version, whatever the clocks of the writers said.
 // Events of several aggregates are sorted by issue time.
 func orderScope(aggregateId *uuid.UUID) func(db *gorm.DB) *gorm.DB {
@@ -230,17 +141,6 @@ func issuedByScope(user eventsourcing.User) func(db *gorm.DB) *gorm.DB {
 		}
 
 		return db.Where("events.event_issued_by = ?", user)
-	}
-}
-
-func publishedScope(published *bool) func(db *gorm.DB) *gorm.DB {
-	return func(db *gorm.DB) *gorm.DB {
-		if published == nil {
-			return db
-		}
-
-		// return db.InnerJoins("Outbox", db.Where(&pgEventOutbox{Published: *published})) //! according to doc, this should work but does not https://gorm.io/docs/query.html
-		return db.InnerJoins("Join events_outbox Outbox ON Outbox.event_id = events.event_id WHERE Outbox.published = ?", published)
 	}
 }
 

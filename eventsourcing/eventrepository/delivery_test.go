@@ -42,7 +42,7 @@ func (c deliveryCase) save(t *testing.T, aggregateId uuid.UUID, versions ...int)
 	t.Helper()
 
 	for _, version := range versions {
-		require.NoError(t, c.repo.Save(context.Background(), false, eventsourcing.EventInternal{
+		require.NoError(t, c.repo.Save(context.Background(), eventsourcing.EventInternal{
 			EventId:          uuid.New(),
 			EventIssuedAt:    time.Now().UTC(),
 			EventIssuedBy:    uuid.NewString(),
@@ -169,6 +169,23 @@ func testDeliveryWorkersAndConsumers(t *testing.T, repo queueRepository) {
 
 		assert.Len(t, c.drain(t, eventsourcing.RetryPolicy{}, nil), 2)
 		assert.Equal(t, []received{{id, 1}}, deliveryCase{repo: repo, consumer: late}.drain(t, eventsourcing.RetryPolicy{}, nil))
+	})
+
+	t.Run("requeue delivers again, failed events included", func(t *testing.T) {
+		c := newDeliveryCase(t, repo)
+		done, failed := uuid.New(), uuid.New()
+		c.save(t, done, 0)
+		c.save(t, failed, 0, 1)
+		policy := eventsourcing.RetryPolicy{MaxAttempts: 1}
+		c.drain(t, policy, func(r received) bool { return r.aggregateId == failed })
+
+		for id, want := range map[uuid.UUID]int{done: 1, failed: 2} {
+			count, err := repo.Requeue(context.Background(), c.consumer.AggregateType, id)
+			require.NoError(t, err)
+			assert.Equal(t, want, count)
+		}
+
+		assert.ElementsMatch(t, []received{{done, 0}, {failed, 0}, {failed, 1}}, c.drain(t, policy, nil))
 	})
 
 	t.Run("a consumer keeps its aggregate type", func(t *testing.T) {

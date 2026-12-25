@@ -9,30 +9,22 @@ import (
 )
 
 type RepublishAggregateHandler[T eventsourcing.Aggregate] struct {
-	repo eventsourcing.EventRepository
+	queue         eventsourcing.DeliveryQueue
+	aggregateType eventsourcing.AggregateType
 }
 
-func NewRepublishAggregateHandler[T eventsourcing.Aggregate](repo eventsourcing.EventRepository) *RepublishAggregateHandler[T] {
+func NewRepublishAggregateHandler[T eventsourcing.Aggregate](queue eventsourcing.DeliveryQueue, aggregateType eventsourcing.AggregateType) *RepublishAggregateHandler[T] {
 	return &RepublishAggregateHandler[T]{
-		repo: repo,
+		queue:         queue,
+		aggregateType: aggregateType,
 	}
 }
 
 func (h *RepublishAggregateHandler[T]) Handle(ctx context.Context, aggregateId uuid.UUID) (int, error) {
-	events, err := h.repo.Get(
-		ctx,
-		eventsourcing.NewEventQuery(
-			eventsourcing.EventQueryWithAggregateId(aggregateId),
-		),
-	)
+	count, err := h.queue.Requeue(ctx, h.aggregateType, aggregateId)
 	if err != nil {
-		return 0, fmt.Errorf("republishAggregateHandler: failed to list aggregate events: %w", err)
+		return 0, fmt.Errorf("republishAggregateHandler: failed to requeue aggregate events: %w", err)
 	}
 
-	err = h.repo.MarkAs(ctx, eventsourcing.Unpublished, events...)
-	if err != nil {
-		return 0, fmt.Errorf("republishAggregateHandler: failed to republish aggregate events: %w", err)
-	}
-
-	return len(events), nil
+	return count, nil
 }

@@ -35,17 +35,11 @@ func TestPGEventRepositoryOrder(t *testing.T) {
 		}
 	}
 	for _, version := range []int{2, 0, 1} {
-		require.NoError(t, repo.Save(ctx, true, event(version)))
+		require.NoError(t, repo.Save(ctx, event(version)))
 	}
 
 	t.Run("an aggregate is loaded by version", func(t *testing.T) {
 		events, err := repo.Get(ctx, eventsourcing.NewEventQuery(eventsourcing.EventQueryWithAggregateId(aggregateId)))
-		require.NoError(t, err)
-		assert.Equal(t, []int{0, 1, 2}, versions(events))
-	})
-
-	t.Run("unpublished events are returned by version", func(t *testing.T) {
-		events, err := repo.GetUnpublished(ctx, aggregateType, 10)
 		require.NoError(t, err)
 		assert.Equal(t, []int{0, 1, 2}, versions(events))
 	})
@@ -67,7 +61,7 @@ func TestPGEventRepositoryAfterVersion(t *testing.T) {
 
 	aggregateId := uuid.New()
 	for version := 0; version < 3; version++ {
-		require.NoError(t, repo.Save(ctx, false, eventsourcing.EventInternal{
+		require.NoError(t, repo.Save(ctx, eventsourcing.EventInternal{
 			EventId:          uuid.New(),
 			EventIssuedAt:    time.Now().UTC(),
 			EventIssuedBy:    uuid.NewString(),

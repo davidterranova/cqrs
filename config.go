@@ -2,6 +2,7 @@ package cqrs
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/davidterranova/cqrs/eventsourcing"
 )
@@ -13,12 +14,21 @@ type EventRegistration[T eventsourcing.Aggregate] struct {
 	Sample eventsourcing.Event[T]
 }
 
-// ReadModelConfig asks for an in-memory read model, fed from the event stream.
+// ReadModelConfig asks for an in-memory read model. It is filled from the stored events by New, then kept up to
+// date by a projector.
 type ReadModelConfig struct {
 	// Created is the event type that creates an aggregate in the read model (required)
 	Created eventsourcing.EventType
 	// Deleted is the event type that deletes an aggregate from the read model (optional)
 	Deleted eventsourcing.EventType
+	// Consumer names the projector; it defaults to "<aggregate type>-read-model". Processes sharing a name share
+	// the deliveries, so each process needs its own to hold a complete read model.
+	Consumer string
+	// Retry says what happens to an event the read model fails to apply; the zero value retries for ever,
+	// waiting from 100ms up to 1 minute
+	Retry eventsourcing.RetryPolicy
+	// PollEvery is the wait of the projector when nothing is due; it defaults to 100ms
+	PollEvery time.Duration
 }
 
 // Config is the configuration of the stack of one aggregate type.
@@ -34,25 +44,10 @@ type Config[T eventsourcing.Aggregate] struct {
 	// Events are the events of the aggregate
 	Events []EventRegistration[T]
 
-	// Outbox stores the events with an outbox, for the publisher to publish them
-	Outbox bool
 	// Cache configures the cache of the command handler; its zero value is an unlimited cache with no TTL
 	Cache eventsourcing.CacheOption
 
-	// PublisherBatchSize is the number of events the publisher reads at once; it must be above 0 with the outbox
-	PublisherBatchSize int
-	// PublisherBackoff turns the backoff of the publisher on
-	PublisherBackoff bool
-	// ManualPublisher leaves the publisher stopped, so the application starts Stack.Publisher itself.
-	// By default, New starts the publisher when Outbox is set. It has no effect without Outbox.
-	ManualPublisher bool
-
-	// EventStream receives the published events; when nil, an in-memory event stream is created
-	EventStream eventsourcing.EventStream[T]
-	// EventStreamBuffer is the buffer size of the created in-memory event stream
-	EventStreamBuffer int
-
-	// ReadModel asks for an in-memory read model; it needs the outbox
+	// ReadModel asks for an in-memory read model
 	ReadModel *ReadModelConfig
 }
 
@@ -68,17 +63,13 @@ func (c Config[T]) validate() error {
 	return c.validateOptions()
 }
 
-// validateOptions checks the fields that depend on each other.
+// validateOptions checks the optional parts of the configuration.
 func (c Config[T]) validateOptions() error {
 	switch {
-	case c.Outbox && c.PublisherBatchSize <= 0:
-		return invalid("PublisherBatchSize must be above 0 with Outbox")
-	case c.EventStreamBuffer < 0:
-		return invalid("EventStreamBuffer must not be negative")
-	case c.ReadModel != nil && !c.Outbox:
-		return invalid("ReadModel needs Outbox")
 	case c.ReadModel != nil && c.ReadModel.Created == "":
 		return invalid("ReadModel.Created is required")
+	case c.ReadModel != nil && c.ReadModel.PollEvery < 0:
+		return invalid("ReadModel.PollEvery must not be negative")
 	}
 
 	return nil

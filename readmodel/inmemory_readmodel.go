@@ -19,7 +19,6 @@ type InMemoryReadModel[T eventsourcing.Aggregate] struct {
 type AggregateMatcher[T eventsourcing.Aggregate] func(u *T) bool
 
 func NewInMemoryReadModel[T eventsourcing.Aggregate](
-	eventStream eventsourcing.Subscriber[T],
 	aggregateFactory eventsourcing.AggregateFactory[T],
 	evtTypeCreated eventsourcing.EventType,
 	evtTypeDeleted eventsourcing.EventType,
@@ -35,7 +34,6 @@ func NewInMemoryReadModel[T eventsourcing.Aggregate](
 		rm.create,
 		rm.update,
 		rm.delete,
-		eventStream,
 	)
 
 	return rm

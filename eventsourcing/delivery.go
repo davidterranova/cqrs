@@ -3,6 +3,8 @@ package eventsourcing
 import (
 	"context"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // Consumer is a named read model of one aggregate type.
@@ -55,4 +57,8 @@ type DeliveryQueue interface {
 	// The delivery is removed when handle succeeds. When it fails, the policy delays it or marks it failed, and
 	// the later events of that aggregate wait; handle's error is returned. The result is false when nothing was due.
 	Deliver(ctx context.Context, consumer string, policy RetryPolicy, handle DeliveryHandler) (bool, error)
+	// Requeue delivers the events of an aggregate again to every consumer of its type, including those marked
+	// failed, and returns the number of events. A requeued event can be handled while a later one of the same
+	// aggregate is being handled.
+	Requeue(ctx context.Context, aggregateType AggregateType, aggregateId uuid.UUID) (int, error)
 }

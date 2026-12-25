@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/davidterranova/cqrs/eventsourcing"
+	"github.com/google/uuid"
 )
 
 var _ eventsourcing.DeliveryQueue = (*inMemoryEventRepository)(nil)
@@ -31,6 +32,35 @@ func (r *inMemoryEventRepository) Register(_ context.Context, consumers ...event
 	}
 
 	return nil
+}
+
+// Requeue adds the deliveries of an aggregate again, and resets those still there.
+func (r *inMemoryEventRepository) Requeue(_ context.Context, aggregateType eventsourcing.AggregateType, aggregateId uuid.UUID) (int, error) {
+	r.mtx.Lock()
+	defer r.mtx.Unlock()
+
+	var count int
+	for _, event := range r.aggregateEvents[aggregateId] {
+		if event.AggregateType != aggregateType {
+			continue
+		}
+		count++
+
+		var queued []string
+		for _, d := range r.deliveries {
+			if d.event.EventId == event.EventId {
+				d.attempts, d.dueAt, d.failed = 0, time.Time{}, false
+				queued = append(queued, d.consumer)
+			}
+		}
+		for name, consumed := range r.consumers {
+			if consumed == aggregateType && !slices.Contains(queued, name) {
+				r.deliveries = append(r.deliveries, &delivery{consumer: name, event: event})
+			}
+		}
+	}
+
+	return count, nil
 }
 
 // queueDeliveries is called with the lock held.

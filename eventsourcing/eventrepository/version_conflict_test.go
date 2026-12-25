@@ -43,9 +43,9 @@ func testVersionConflict(t *testing.T, repo eventsourcing.EventRepository) {
 
 	t.Run("a version already stored is refused, and nothing of the batch is stored", func(t *testing.T) {
 		id := uuid.New()
-		require.NoError(t, repo.Save(ctx, true, event(id, 0)))
+		require.NoError(t, repo.Save(ctx, event(id, 0)))
 
-		err := repo.Save(ctx, true, event(id, 1), event(id, 0))
+		err := repo.Save(ctx, event(id, 1), event(id, 0))
 
 		assert.ErrorIs(t, err, eventsourcing.ErrVersionConflict)
 		assert.Equal(t, 1, stored(t, id))
@@ -54,7 +54,7 @@ func testVersionConflict(t *testing.T, repo eventsourcing.EventRepository) {
 	t.Run("a batch cannot hold a version twice", func(t *testing.T) {
 		id := uuid.New()
 
-		err := repo.Save(ctx, true, event(id, 0), event(id, 0))
+		err := repo.Save(ctx, event(id, 0), event(id, 0))
 
 		assert.ErrorIs(t, err, eventsourcing.ErrVersionConflict)
 		assert.Equal(t, 0, stored(t, id))
@@ -83,7 +83,7 @@ func saveConcurrently(t *testing.T, repo eventsourcing.EventRepository, events .
 			defer wg.Done()
 			// an event id of its own: only the version collides
 			events[i].EventId = uuid.New()
-			errs[i] = repo.Save(context.Background(), true, events[i])
+			errs[i] = repo.Save(context.Background(), events[i])
 		}(i)
 	}
 	wg.Wait()

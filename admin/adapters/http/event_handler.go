@@ -51,15 +51,6 @@ func (h *EventHandler[T]) ListEvent(w http.ResponseWriter, r *http.Request) {
 		))
 	}
 
-	published, err := xhttp.QueryParamBool(r, "published")
-	if err != nil {
-		xhttp.WriteError(r.Context(), w, http.StatusBadRequest, "failed to parse published", err)
-		return
-	}
-	if published != nil {
-		filter = append(filter, eventsourcing.EventQueryWithPublished(*published))
-	}
-
 	events, err := h.app.ListEvent(
 		r.Context(),
 		eventsourcing.NewEventQuery(filter...),
