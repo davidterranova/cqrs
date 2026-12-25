@@ -16,7 +16,6 @@ type Event struct {
 	AggregateType    string    `json:"aggregate_type"`
 	AggregateVersion int       `json:"aggregate_version"`
 	EventData        string    `json:"event_data"`
-	EventPublished   bool      `json:"event_published"`
 }
 
 func fromEventInternalSlice(e []eventsourcing.EventInternal) []Event {
@@ -33,7 +32,6 @@ func fromEventInternal(e eventsourcing.EventInternal) Event {
 		EventType:        e.EventType.String(),
 		EventIssuedAt:    e.EventIssuedAt,
 		EventIssuedBy:    e.EventIssuedBy,
-		EventPublished:   e.EventPublished,
 		AggregateId:      e.AggregateId,
 		AggregateType:    string(e.AggregateType),
 		AggregateVersion: e.AggregateVersion,

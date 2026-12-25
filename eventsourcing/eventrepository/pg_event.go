@@ -18,23 +18,10 @@ type pgEvent struct {
 	AggregateId      uuid.UUID                   `gorm:"type:uuid;column:aggregate_id"`
 	AggregateType    eventsourcing.AggregateType `gorm:"type:varchar(255);column:aggregate_type"`
 	AggregateVersion int                         `gorm:"column:aggregate_version"`
-
-	Outbox pgEventOutbox `gorm:"foreignKey:EventId;references:EventId"`
 }
 
 func (pgEvent) TableName() string {
 	return "events"
-}
-
-type pgEventOutbox struct {
-	EventId          uuid.UUID `gorm:"type:uuid;primaryKey;column:event_id"`
-	Published        bool      `gorm:"column:published"`
-	AggregateType    string    `gorm:"type:varchar(255);column:aggregate_type"`
-	AggregateVersion int       `gorm:"column:aggregate_version"`
-}
-
-func (pgEventOutbox) TableName() string {
-	return "events_outbox"
 }
 
 func toPgEvent(e eventsourcing.EventInternal) *pgEvent {
@@ -66,7 +53,6 @@ func fromPgEvent(pgEvent pgEvent) eventsourcing.EventInternal {
 		EventIssuedAt:    pgEvent.EventIssuedAt,
 		EventIssuedBy:    pgEvent.EventIssuedBy,
 		EventData:        pgEvent.EventData,
-		EventPublished:   pgEvent.Outbox.Published,
 		AggregateId:      pgEvent.AggregateId,
 		AggregateType:    pgEvent.AggregateType,
 		AggregateVersion: pgEvent.AggregateVersion,

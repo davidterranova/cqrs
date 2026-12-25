@@ -22,7 +22,7 @@ func TestInMemoryEventRepositoryOrder(t *testing.T) {
 
 	repo := NewInMemoryEventRepository()
 	for _, version := range []int{2, 0, 1} {
-		require.NoError(t, repo.Save(ctx, true, eventsourcing.EventInternal{
+		require.NoError(t, repo.Save(ctx, eventsourcing.EventInternal{
 			EventId:          uuid.New(),
 			EventIssuedAt:    issuedAt,
 			AggregateId:      aggregateId,
@@ -55,13 +55,6 @@ func TestInMemoryEventRepositoryOrder(t *testing.T) {
 			name: "the limit applies after the order",
 			get: func() ([]eventsourcing.EventInternal, error) {
 				return repo.Get(ctx, eventsourcing.NewEventQuery(eventsourcing.EventQueryWithAggregateId(aggregateId), eventsourcing.EventQueryWithLimit(2)))
-			},
-			want: []int{0, 1},
-		},
-		{
-			name: "unpublished events are returned by version, up to the batch size",
-			get: func() ([]eventsourcing.EventInternal, error) {
-				return repo.GetUnpublished(ctx, orderAggregateType, 2)
 			},
 			want: []int{0, 1},
 		},

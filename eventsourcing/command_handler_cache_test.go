@@ -22,19 +22,19 @@ type failingRepository struct {
 	fail bool
 }
 
-func (r *failingRepository) Save(ctx context.Context, publishOutbox bool, events ...eventsourcing.EventInternal) error {
+func (r *failingRepository) Save(ctx context.Context, events ...eventsourcing.EventInternal) error {
 	if r.fail {
 		return errSaveFailed
 	}
 
-	return r.EventRepository.Save(ctx, publishOutbox, events...)
+	return r.EventRepository.Save(ctx, events...)
 }
 
 func TestCommandHandlerKeepsNothingItDidNotSave(t *testing.T) {
 	ctx := context.Background()
 	repo := &failingRepository{EventRepository: eventrepository.NewInMemoryEventRepository()}
 	registry := newTestRegistry()
-	store := eventsourcing.NewEventStore[testAgg](repo, registry, newTestUser, false)
+	store := eventsourcing.NewEventStore[testAgg](repo, registry, newTestUser)
 	handler := eventsourcing.NewCommandHandler[testAgg](store, registry, newTestAgg, eventsourcing.CacheOption{})
 	env := testEnv{store: store, handler: handler, issuer: newTestUser()}
 	id := uuid.New()
@@ -53,7 +53,7 @@ func TestCommandHandlerKeepsNothingItDidNotSave(t *testing.T) {
 // newCachedEnv builds a handler with the cache on, over repo: two of them over one repository are two replicas.
 func newCachedEnv(repo eventsourcing.EventRepository) testEnv {
 	registry := newTestRegistry()
-	store := eventsourcing.NewEventStore[testAgg](repo, registry, newTestUser, false)
+	store := eventsourcing.NewEventStore[testAgg](repo, registry, newTestUser)
 	handler := eventsourcing.NewCommandHandler[testAgg](store, registry, newTestAgg, eventsourcing.CacheOption{})
 
 	return testEnv{store: store, handler: handler, issuer: newTestUser()}

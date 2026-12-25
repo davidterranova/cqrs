@@ -88,6 +88,34 @@ func queueDeliveries(tx *gorm.DB, events []eventsourcing.EventInternal) error {
 	return nil
 }
 
+// Requeue adds the deliveries of an aggregate again, and resets those still there.
+func (r pgEventRepository) Requeue(ctx context.Context, aggregateType eventsourcing.AggregateType, aggregateId uuid.UUID) (int, error) {
+	var count int64
+	err := r.inSchema(ctx, func(tx *gorm.DB) error {
+		err := tx.Model(&pgEvent{}).Where("aggregate_type = ? AND aggregate_id = ?", aggregateType, aggregateId).Count(&count).Error
+		if err != nil {
+			return fmt.Errorf("count the events: %w", err)
+		}
+
+		err = tx.Exec(`INSERT INTO events_deliveries (consumer, event_id, aggregate_type, aggregate_id, aggregate_version)
+			SELECT c.name, e.event_id, e.aggregate_type, e.aggregate_id, e.aggregate_version
+			FROM events e JOIN events_consumers c ON c.aggregate_type = e.aggregate_type
+			WHERE e.aggregate_type = ? AND e.aggregate_id = ?
+			ON CONFLICT (consumer, event_id) DO UPDATE
+			SET attempts = 0, next_attempt_at = now(), failed_at = NULL, last_error = NULL`, aggregateType, aggregateId).Error
+		if err != nil {
+			return fmt.Errorf("queue the deliveries: %w", err)
+		}
+
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+
+	return int(count), nil
+}
+
 // claimQuery locks the oldest pending event of an aggregate that is due and that no other worker holds.
 // A later event of an aggregate is never claimable while an earlier one is still there, locked or failed.
 const claimQuery = `SELECT d.event_id, d.attempts FROM events_deliveries d

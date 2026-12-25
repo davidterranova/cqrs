@@ -14,7 +14,6 @@ type EventInternal struct {
 	EventIssuedBy    string
 	EventType        EventType
 	EventData        []byte
-	EventPublished   bool
 	AggregateType    AggregateType
 	AggregateId      uuid.UUID
 	AggregateVersion int

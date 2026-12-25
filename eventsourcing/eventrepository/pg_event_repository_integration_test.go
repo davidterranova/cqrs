@@ -30,17 +30,16 @@ func TestPGEventRepository(t *testing.T) {
 	require.NoError(t, err)
 	log.Logger = log.Logger.Level(zerolog.InfoLevel)
 
-	unpublishedAggregateId := uuid.New()
+	firstAggregateId := uuid.New()
 	issuedBy := uuid.New().String()
-	unpublishedEvents := []eventsourcing.EventInternal{
+	firstEvents := []eventsourcing.EventInternal{
 		{
 			EventId:          uuid.New(),
 			EventIssuedAt:    time.Now().UTC(),
 			EventIssuedBy:    issuedBy,
 			EventType:        eventsourcing.EventType("created"),
 			EventData:        []byte(`{}`),
-			EventPublished:   false,
-			AggregateId:      unpublishedAggregateId,
+			AggregateId:      firstAggregateId,
 			AggregateType:    "test",
 			AggregateVersion: 0,
 		},
@@ -50,23 +49,21 @@ func TestPGEventRepository(t *testing.T) {
 			EventIssuedBy:    issuedBy,
 			EventType:        eventsourcing.EventType("name-set"),
 			EventData:        []byte(`{"Name": "john"}`),
-			EventPublished:   false,
-			AggregateId:      unpublishedAggregateId,
+			AggregateId:      firstAggregateId,
 			AggregateType:    "test",
 			AggregateVersion: 1,
 		},
 	}
 
-	publishedAggregateId := uuid.New()
-	publishedEvents := []eventsourcing.EventInternal{
+	secondAggregateId := uuid.New()
+	secondEvents := []eventsourcing.EventInternal{
 		{
 			EventId:          uuid.New(),
 			EventIssuedAt:    time.Now().UTC(),
 			EventIssuedBy:    issuedBy,
 			EventType:        eventsourcing.EventType("created"),
 			EventData:        []byte(`{}`),
-			EventPublished:   true,
-			AggregateId:      publishedAggregateId,
+			AggregateId:      secondAggregateId,
 			AggregateType:    "test",
 			AggregateVersion: 0,
 		},
@@ -76,25 +73,24 @@ func TestPGEventRepository(t *testing.T) {
 			EventIssuedBy:    issuedBy,
 			EventType:        eventsourcing.EventType("name-set"),
 			EventData:        []byte(`{"Name": "Luke"}`),
-			EventPublished:   true,
-			AggregateId:      publishedAggregateId,
+			AggregateId:      secondAggregateId,
 			AggregateType:    "test",
 			AggregateVersion: 1,
 		},
 	}
 
-	t.Run("save events with outbox", func(t *testing.T) {
-		err := repo.Save(ctx, true, unpublishedEvents...)
+	t.Run("save events", func(t *testing.T) {
+		err := repo.Save(ctx, firstEvents...)
 		require.NoError(t, err)
 
-		err = repo.Save(ctx, true, publishedEvents...)
+		err = repo.Save(ctx, secondEvents...)
 		require.NoError(t, err)
 
 		t.Run("find events by aggregateId", func(t *testing.T) {
 			events, err := repo.Get(
 				ctx,
 				eventsourcing.NewEventQuery(
-					eventsourcing.EventQueryWithAggregateId(unpublishedAggregateId),
+					eventsourcing.EventQueryWithAggregateId(firstAggregateId),
 				),
 			)
 			assert.NoError(t, err)
@@ -123,59 +119,17 @@ func TestPGEventRepository(t *testing.T) {
 			assert.Len(t, events, 2)
 		})
 
-		t.Run("find events by event published", func(t *testing.T) {
-			events, err := repo.Get(
-				ctx,
-				eventsourcing.NewEventQuery(
-					eventsourcing.EventQueryWithPublished(true),
-				),
-			)
-			assert.NoError(t, err)
-			assert.Len(t, events, 2)
-		})
-
-		t.Run("find events by event unpublished", func(t *testing.T) {
-			events, err := repo.Get(
-				ctx,
-				eventsourcing.NewEventQuery(
-					eventsourcing.EventQueryWithPublished(false),
-				),
-			)
-			assert.NoError(t, err)
-			assert.Len(t, events, 2)
-		})
-
 		t.Run("find events by multiple criteria", func(t *testing.T) {
 			events, err := repo.Get(
 				ctx,
 				eventsourcing.NewEventQuery(
 					eventsourcing.EventQueryWithEventType("name-set"),
-					eventsourcing.EventQueryWithAggregateId(publishedAggregateId),
+					eventsourcing.EventQueryWithAggregateId(secondAggregateId),
 				),
 			)
 			assert.NoError(t, err)
 			assert.Len(t, events, 1)
 		})
-
-		t.Run("get unpublished events", func(t *testing.T) {
-			events, err := repo.GetUnpublished(ctx, "test", 1)
-			assert.NoError(t, err)
-			assert.Len(t, events, 1)
-
-			events, err = repo.GetUnpublished(ctx, "test", 10)
-			assert.NoError(t, err)
-			assert.Len(t, events, 2)
-
-			t.Run("mark events as published", func(t *testing.T) {
-				err = repo.MarkAs(ctx, eventsourcing.Published, events...)
-				assert.NoError(t, err)
-
-				events, err = repo.GetUnpublished(ctx, "test", 10)
-				assert.NoError(t, err)
-				assert.Len(t, events, 0)
-			})
-		})
-
 	})
 }
 

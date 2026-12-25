@@ -1,11 +1,12 @@
 package readmodel
 
 import (
+	"context"
 	"fmt"
+	"sync"
 
 	"github.com/davidterranova/cqrs/eventsourcing"
 	"github.com/google/uuid"
-	"github.com/rs/zerolog/log"
 )
 
 // GenericHandler is a generic read model handler
@@ -16,6 +17,10 @@ import (
 // Specific approaches should only update needed fields in the read model
 // resulting in a single update query instead of a load, some processing, and a save.
 type GenericHandler[T eventsourcing.Aggregate] struct {
+	mtx sync.Mutex
+	// applied is the last version handled of each aggregate, deleted ones included
+	applied map[uuid.UUID]int
+
 	aggFactory     eventsourcing.AggregateFactory[T]
 	evtTypeCreated eventsourcing.EventType
 	evtTypeDeleted eventsourcing.EventType
@@ -40,9 +45,9 @@ func NewGenericHandler[T eventsourcing.Aggregate](
 	createFn FnCreateRMAggregate[T],
 	updateFn FnUpdateRMAggregate[T],
 	deleteFn FnDeleteRMAggregate[T],
-	eventStream eventsourcing.Subscriber[T],
 ) *GenericHandler[T] {
-	gh := &GenericHandler[T]{
+	return &GenericHandler[T]{
+		applied:        make(map[uuid.UUID]int),
 		aggFactory:     aggFactory,
 		evtTypeCreated: evtTypeCreated,
 		evtTypeDeleted: evtTypeDeleted,
@@ -50,46 +55,44 @@ func NewGenericHandler[T eventsourcing.Aggregate](
 		updateFn:       updateFn,
 		deleteFn:       deleteFn,
 	}
-
-	if eventStream != nil {
-		eventStream.Subscribe(gh.HandleEvent)
-	}
-
-	return gh
 }
 
-func (rm GenericHandler[T]) HandleEvent(e eventsourcing.Event[T]) {
-	var err error
+// HandleEvent applies an event to the read model. An event whose version was already applied is ignored,
+// so it can be delivered more than once. It is the handler of a projector.
+func (rm *GenericHandler[T]) HandleEvent(_ context.Context, e eventsourcing.Event[T]) error {
+	rm.mtx.Lock()
+	defer rm.mtx.Unlock()
 
+	if last, ok := rm.applied[e.AggregateId()]; ok && e.AggregateVersion() <= last {
+		return nil
+	}
+
+	if err := rm.apply(e); err != nil {
+		return fmt.Errorf("read model: event %s of %s %s: %w", e.EventType(), e.AggregateType(), e.AggregateId(), err)
+	}
+	rm.applied[e.AggregateId()] = e.AggregateVersion()
+
+	return nil
+}
+
+func (rm *GenericHandler[T]) apply(e eventsourcing.Event[T]) error {
 	switch e.EventType() {
 	case rm.evtTypeCreated:
 		agg := rm.aggFactory()
-		err = e.Apply(agg)
-		if err != nil {
-			err = fmt.Errorf("error applying event: %w", err)
-			break
+		if err := e.Apply(agg); err != nil {
+			return fmt.Errorf("error applying event: %w", err)
 		}
 
-		err = rm.createFn(agg)
+		return rm.createFn(agg)
 	case rm.evtTypeDeleted:
-		err = rm.deleteFn(e.AggregateId())
+		return rm.deleteFn(e.AggregateId())
 	default:
-		err = rm.updateFn(e.AggregateId(), func(agg T) (T, error) {
-			err := e.Apply(&agg)
-			if err != nil {
+		return rm.updateFn(e.AggregateId(), func(agg T) (T, error) {
+			if err := e.Apply(&agg); err != nil {
 				return agg, fmt.Errorf("error applying event: %w", err)
 			}
 
 			return agg, nil
 		})
-	}
-
-	if err != nil {
-		log.Error().
-			Err(err).
-			Str("aggregate_id", e.AggregateId().String()).
-			Str("aggregate_type", string(e.AggregateType())).
-			Str("event_type", e.EventType().String()).
-			Msg("read model: error handling event")
 	}
 }

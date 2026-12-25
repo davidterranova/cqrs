@@ -250,15 +250,10 @@ func (h ListHandler) List(ctx context.Context, issuedBy eventsourcing.User, quer
 ## Wiring
 
 `cqrs.New(ctx, cqrs.Config[T]{...})` builds, for one aggregate type, the event registry, the event store,
-the command handler, the event publisher and, when `ReadModel` is set, the in-memory read model.
+the command handler and, when `ReadModel` is set, the in-memory read model and its projector.
 The aggregate type is taken from `T` (through `AggregateFactory`). The configuration takes the event repository,
-an optional user factory, the aggregate factory, the event registrations, the outbox switch, the cache options,
-the publisher batch size and backoff, an optional event stream (an in-memory one is created when there is none,
-with `EventStreamBuffer` as its buffer) and the created and deleted event types of the read model.
+an optional user factory, the aggregate factory, the event registrations, the cache options and the read model.
 An invalid configuration returns an error wrapping `eventsourcing.ErrInvalidConfig` that names the field.
-With `Outbox`, `cqrs.New` starts the publisher, which runs until `ctx` is done; without `Outbox` it starts none.
-Set `ManualPublisher: true` to keep it stopped and start it yourself (`go stack.Publisher.Run(ctx)`).
-A publisher runs one loop at a time: `Run` on a running publisher returns at once and logs an error.
 The admin app is built from the result: `admin.NewApp(stack)`.
 The individual constructors stay exported for custom wiring.
 
@@ -287,18 +282,13 @@ func run(ctx context.Context, name string) (*Group, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	// one call wires the write model (events stored in memory, with an outbox to publish them)
-	// and the read model (fed from an in-memory event stream); with the outbox, New also starts the publisher,
-	// which moves the stored events from the outbox to the stream until ctx is done
+	// one call wires the write model (events stored in memory) and the read model: New starts a projector,
+	// which applies each saved event to the read model until ctx is done
 	stack, err := cqrs.New(ctx, cqrs.Config[Group]{
-		Repository:         eventrepository.NewInMemoryEventRepository(),
-		AggregateFactory:   NewGroup,
-		Events:             registrations(),
-		Outbox:             true,
-		PublisherBatchSize: 10,
-		PublisherBackoff:   true,
-		EventStreamBuffer:  10,
-		ReadModel:          &cqrs.ReadModelConfig{Created: EvtTypeGroupCreated},
+		Repository:       eventrepository.NewInMemoryEventRepository(),
+		AggregateFactory: NewGroup,
+		Events:           registrations(),
+		ReadModel:        &cqrs.ReadModelConfig{Created: EvtTypeGroupCreated},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to wire the group stack: %w", err)
@@ -339,6 +329,28 @@ func waitForGroup(ctx context.Context, list ListHandler, issuer eventsourcing.Us
 }
 ```
 
+## Deliveries
+
+A read model is fed by a **consumer**: a name and an aggregate type, registered in the database of the events.
+Saving an event also saves, in the same transaction, one delivery of it for each consumer of its aggregate type.
+A projector (`eventsourcing.NewProjector`, then `go projector.Run(ctx)`) claims the deliveries and passes each
+event to its handler; the delivery is removed only once the handler returns no error.
+
+- **At least once**: write the read model and the version applied to the aggregate in one transaction, and ignore
+  the versions already applied.
+- **Order**: by version within an aggregate, none between aggregates. A handler must cope, for example, with a
+  reference to an aggregate it has not received yet.
+- **Workers**: several projectors of one consumer, in one process or many, share the work.
+- **Failures**: a failed event is retried with the backoff of its `RetryPolicy` and holds back the later events of
+  its aggregate, not the other aggregates. With `MaxAttempts`, it is then marked failed and kept.
+- **A new consumer** receives the events saved from its registration on. Nothing removes a consumer: deliveries of
+  one that no projector runs pile up.
+- **Again**: `POST /v1/aggregates/{aggregate_id}:republish` (or `Requeue`) delivers the events of an aggregate once
+  more, failed ones included.
+
+The read model of `cqrs.New` is in memory: `New` first fills it from the stored events. Processes sharing a
+consumer name share the deliveries, so give each replica its own `ReadModelConfig.Consumer`.
+
 ## Integrating into an existing service
 
 The program in [examples/service](./examples/service) adds the library to a service that already has a Postgres
@@ -366,16 +378,11 @@ If you would rather not let the library set up the database, the manual alternat
 - **Apply the migration files with your own tool**: they are exported as `pg.EventSourcingFS` (the `library`
   directory). They are schema independent: they create the tables in the first schema of the `search_path` of the
   session that applies them, so set the `search_path` to your schema.
-- **Start the publisher yourself**: set `ManualPublisher: true` in the configuration of `cqrs.New`, then run
-  `go stack.Publisher.Run(ctx)` where you want it to run (see "Wiring").
 
 ### Several aggregate types
 
 `cqrs.New` wires one aggregate type. Call it once per type, with the same repository: the events of every type
-go to the same tables, and each publisher reads only the outbox entries of its own aggregate type.
-
-`PublisherBackoff` false makes the publisher poll the database with no pause between two reads, which keeps a
-core and the database busy while there is nothing to publish. Set it to true outside of tests.
+go to the same tables, and each consumer receives the events of its own aggregate type only.
 
 The aggregate of a book (`book.go`)
 
@@ -586,7 +593,7 @@ type service struct {
 }
 
 // run sets up Postgres in the given schema, wires the two aggregate types over one repository
-// and mounts their admin APIs on one router. The publishers run until ctx is done.
+// and mounts their admin APIs on one router. ctx bounds what they start.
 func run(ctx context.Context, cfg pg.DBConfig, schema string) (*service, error) {
 	// creates the schema when it is missing, then applies the library migrations in it
 	if err := pg.Setup(ctx, cfg, schema); err != nil {
@@ -604,27 +611,20 @@ func run(ctx context.Context, cfg pg.DBConfig, schema string) (*service, error) 
 		return nil, fmt.Errorf("failed to create the event repository: %w", err)
 	}
 
-	// one cqrs.New call per aggregate type; each publisher only reads the outbox entries of its own type.
-	// With PublisherBackoff false the publisher would poll the database with no pause.
+	// one cqrs.New call per aggregate type
 	books, err := cqrs.New(ctx, cqrs.Config[Book]{
-		Repository:         repo,
-		AggregateFactory:   NewBook,
-		Events:             bookEvents(),
-		Outbox:             true,
-		PublisherBatchSize: 10,
-		PublisherBackoff:   true,
+		Repository:       repo,
+		AggregateFactory: NewBook,
+		Events:           bookEvents(),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to wire the book stack: %w", err)
 	}
 
 	members, err := cqrs.New(ctx, cqrs.Config[Member]{
-		Repository:         repo,
-		AggregateFactory:   NewMember,
-		Events:             memberEvents(),
-		Outbox:             true,
-		PublisherBatchSize: 10,
-		PublisherBackoff:   true,
+		Repository:       repo,
+		AggregateFactory: NewMember,
+		Events:           memberEvents(),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to wire the member stack: %w", err)

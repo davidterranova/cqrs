@@ -60,7 +60,7 @@ Test: save version 2 before version 1, expect 1 then 2.
 **WP4a, delivery.** Consumer and delivery tables, registration, delivery rows in `Save`, worker with claim, retry and failure state. Replaces the outbox, the publisher and the in-memory event stream; the in-memory read model and the admin republish move to it.
 Registration must not race with writes: `Save` locks the consumer table in `SHARE` mode (writers do not block each other), registration inserts and so waits for writes in flight.
 
-**WP4b, operations.** Backfill and rebuild (queue the stored events as deliveries, in batches, with the consumer paused), retry of failed deliveries, pending and failed counts, oldest pending age.
+**WP4b, operations.** Backfill and rebuild (queue the stored events as deliveries, in batches, with the consumer paused), retry of failed deliveries, pending and failed counts, oldest pending age. Also removal of a consumer, whose deliveries otherwise pile up. Until failed deliveries can be seen and retried here, the read model of `cqrs.New` retries for ever by default.
 
 **WP5, unique values.** Optional interface on events, claim and release inside `Save`.
 
@@ -72,7 +72,7 @@ Registration must not race with writes: `Save` locks the consumer table in `SHAR
 | 1 | Ordering | | `fix/event-order` | in review | #48 |
 | 2 | Version conflict | | `fix/version-conflict` | in review | #49 |
 | 3 | Cache fix | | `fix/cache-state` | in review | #51 |
-| 4a | Delivery | 1, 2, 3 | `feat/userstore-hardening-wp4a-delivery` | in progress: queue and projector added; wiring and outbox removal to follow | |
+| 4a | Delivery | 1, 2, 3 | `feat/userstore-hardening-wp4a-delivery`, `-wiring` | in review | #52, wiring |
 | 4b | Operations | 4a | | to do | |
 | 5 | Unique values | 4a | | to do | |
 | 6 | Strong read | 3 | | to do | |

@@ -42,7 +42,7 @@ func TestProjector(t *testing.T) {
 	go projector.Run(ctx)
 
 	env := testEnv{
-		store:  eventsourcing.NewEventStore[testAgg](repo, registry, newTestUser, false),
+		store:  eventsourcing.NewEventStore[testAgg](repo, registry, newTestUser),
 		issuer: newTestUser(),
 	}
 	env.handler = eventsourcing.NewCommandHandler[testAgg](env.store, registry, newTestAgg, eventsourcing.CacheOption{})

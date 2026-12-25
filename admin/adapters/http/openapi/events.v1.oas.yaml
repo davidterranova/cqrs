@@ -32,12 +32,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: published
-          in: query
-          description: event published
-          required: false
-          schema:
-            type: boolean
       responses:
         "200":
           description: "List all events"

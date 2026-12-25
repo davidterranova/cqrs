@@ -90,9 +90,7 @@ func TestAppLoadAggregate(t *testing.T) {
 			{Type: evtCreated, Sample: &created{}},
 			{Type: evtIncrBy, Sample: &incremented{}},
 		},
-		Outbox:             true,
-		Cache:              eventsourcing.CacheOption{Disabled: true},
-		PublisherBatchSize: 10,
+		Cache: eventsourcing.CacheOption{Disabled: true},
 	})
 	require.NoError(t, err)
 
@@ -127,6 +125,46 @@ func TestAppLoadAggregate(t *testing.T) {
 			assert.Equal(t, tt.wantVersion, agg.AggregateVersion())
 		})
 	}
+}
+
+func TestAppRepublishAggregate(t *testing.T) {
+	ctx := context.Background()
+	repo := eventrepository.NewInMemoryEventRepository()
+	stack, err := cqrs.New(ctx, cqrs.Config[counter]{
+		Repository:       repo,
+		UserFactory:      newUser,
+		AggregateFactory: newCounter,
+		Events: []cqrs.EventRegistration[counter]{
+			{Type: evtCreated, Sample: &created{}},
+			{Type: evtIncrBy, Sample: &incremented{}},
+		},
+	})
+	require.NoError(t, err)
+	consumer := eventsourcing.Consumer{Name: "projection", AggregateType: aggType}
+	require.NoError(t, repo.Register(ctx, consumer))
+	id := uuid.New()
+	_, err = stack.CommandHandler.HandleCommand(ctx, createAndIncrement{CommandBase: eventsourcing.NewCommandBase[counter](id, newUser())})
+	require.NoError(t, err)
+	app, err := admin.NewApp(stack)
+	require.NoError(t, err)
+
+	// drain returns the number of events delivered
+	drain := func() int {
+		for count := 0; ; count++ {
+			found, err := repo.Deliver(ctx, consumer.Name, eventsourcing.RetryPolicy{}, func(context.Context, eventsourcing.EventInternal) error { return nil })
+			require.NoError(t, err)
+			if !found {
+				return count
+			}
+		}
+	}
+	require.Equal(t, 3, drain())
+
+	count, err := app.RepublishAggregate(ctx, id)
+
+	require.NoError(t, err)
+	assert.Equal(t, 3, count)
+	assert.Equal(t, 3, drain())
 }
 
 func TestNewApp(t *testing.T) {

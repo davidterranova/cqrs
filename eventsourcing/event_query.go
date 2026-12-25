@@ -8,7 +8,6 @@ type eventQuery struct {
 	aggregateId    *uuid.UUID
 	aggregateType  *AggregateType
 	eventType      *EventType
-	published      *bool
 	issuedBy       User
 	limit          *int
 	orderBy        *string
@@ -49,10 +48,6 @@ func (eq *eventQuery) EventType() *EventType {
 	return eq.eventType
 }
 
-func (eq *eventQuery) Published() *bool {
-	return eq.published
-}
-
 func (eq *eventQuery) IssuedBy() User {
 	return eq.issuedBy
 }
@@ -88,12 +83,6 @@ func EventQueryWithAggregateType(aggregateType AggregateType) EventQueryOption {
 func EventQueryWithEventType(eventType EventType) EventQueryOption {
 	return func(eq *eventQuery) {
 		eq.eventType = &eventType
-	}
-}
-
-func EventQueryWithPublished(published bool) EventQueryOption {
-	return func(eq *eventQuery) {
-		eq.published = &published
 	}
 }
 

@@ -149,7 +149,7 @@ func must(err error) {
 }
 
 func newTestEnvWith(registry eventsourcing.EventRegistry[testAgg], cache eventsourcing.CacheOption) testEnv {
-	store := eventsourcing.NewEventStore[testAgg](eventrepository.NewInMemoryEventRepository(), registry, newTestUser, false)
+	store := eventsourcing.NewEventStore[testAgg](eventrepository.NewInMemoryEventRepository(), registry, newTestUser)
 
 	return testEnv{
 		store:   store,
@@ -378,7 +378,7 @@ func TestCommandHandlerHandleCommandAggregateTypeFromT(t *testing.T) {
 
 func TestCommandHandlerHandleCommandNilAggregate(t *testing.T) {
 	registry := newTestRegistry()
-	store := eventsourcing.NewEventStore[testAgg](eventrepository.NewInMemoryEventRepository(), registry, newTestUser, false)
+	store := eventsourcing.NewEventStore[testAgg](eventrepository.NewInMemoryEventRepository(), registry, newTestUser)
 	handler := eventsourcing.NewCommandHandler[testAgg](
 		store, registry, func() *testAgg { return nil }, eventsourcing.CacheOption{Disabled: true},
 	)
@@ -420,17 +420,16 @@ func TestCommandHandlerHydrateAggregateStoredEvents(t *testing.T) {
 	issuer := newTestUser()
 	id := uuid.New()
 	now := time.Now().UTC()
-	require.NoError(t, repo.Save(context.Background(), false,
-		eventsourcing.EventInternal{
-			EventId: uuid.New(), EventIssuedAt: now, EventIssuedBy: issuer.String(), EventType: testEvtCreated,
-			EventData: []byte(`{}`), AggregateType: testAggType, AggregateId: id, AggregateVersion: 0,
-		},
+	require.NoError(t, repo.Save(context.Background(), eventsourcing.EventInternal{
+		EventId: uuid.New(), EventIssuedAt: now, EventIssuedBy: issuer.String(), EventType: testEvtCreated,
+		EventData: []byte(`{}`), AggregateType: testAggType, AggregateId: id, AggregateVersion: 0,
+	},
 		eventsourcing.EventInternal{
 			EventId: uuid.New(), EventIssuedAt: now, EventIssuedBy: issuer.String(), EventType: testEvtValueSet,
 			EventData: []byte(`{"Value":7}`), AggregateType: testAggType, AggregateId: id, AggregateVersion: 1,
 		},
 	))
-	store := eventsourcing.NewEventStore[testAgg](repo, registry, newTestUser, false)
+	store := eventsourcing.NewEventStore[testAgg](repo, registry, newTestUser)
 	handler := eventsourcing.NewCommandHandler[testAgg](store, registry, newTestAgg, eventsourcing.CacheOption{Disabled: true})
 
 	agg, err := handler.HydrateAggregate(context.Background(), testAggType, id)
@@ -444,14 +443,13 @@ func TestCommandHandlerHydrateAggregateStoredEvents(t *testing.T) {
 func TestCommandHandlerHydrateAggregateUnknownStoredEvent(t *testing.T) {
 	repo := eventrepository.NewInMemoryEventRepository()
 	id := uuid.New()
-	require.NoError(t, repo.Save(context.Background(), false,
-		eventsourcing.EventInternal{
-			EventId: uuid.New(), EventIssuedAt: time.Now().UTC(), EventIssuedBy: uuid.NewString(), EventType: "test.unknown",
-			EventData: []byte(`{}`), AggregateType: testAggType, AggregateId: id,
-		},
+	require.NoError(t, repo.Save(context.Background(), eventsourcing.EventInternal{
+		EventId: uuid.New(), EventIssuedAt: time.Now().UTC(), EventIssuedBy: uuid.NewString(), EventType: "test.unknown",
+		EventData: []byte(`{}`), AggregateType: testAggType, AggregateId: id,
+	},
 	))
 	registry := newTestRegistry()
-	store := eventsourcing.NewEventStore[testAgg](repo, registry, newTestUser, false)
+	store := eventsourcing.NewEventStore[testAgg](repo, registry, newTestUser)
 	handler := eventsourcing.NewCommandHandler[testAgg](store, registry, newTestAgg, eventsourcing.CacheOption{Disabled: true})
 
 	_, err := handler.HydrateAggregate(context.Background(), testAggType, id)

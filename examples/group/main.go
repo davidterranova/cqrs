@@ -29,18 +29,13 @@ func run(ctx context.Context, name string) (*Group, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	// one call wires the write model (events stored in memory, with an outbox to publish them)
-	// and the read model (fed from an in-memory event stream); with the outbox, New also starts the publisher,
-	// which moves the stored events from the outbox to the stream until ctx is done
+	// one call wires the write model (events stored in memory) and the read model: New starts a projector,
+	// which applies each saved event to the read model until ctx is done
 	stack, err := cqrs.New(ctx, cqrs.Config[Group]{
-		Repository:         eventrepository.NewInMemoryEventRepository(),
-		AggregateFactory:   NewGroup,
-		Events:             registrations(),
-		Outbox:             true,
-		PublisherBatchSize: 10,
-		PublisherBackoff:   true,
-		EventStreamBuffer:  10,
-		ReadModel:          &cqrs.ReadModelConfig{Created: EvtTypeGroupCreated},
+		Repository:       eventrepository.NewInMemoryEventRepository(),
+		AggregateFactory: NewGroup,
+		Events:           registrations(),
+		ReadModel:        &cqrs.ReadModelConfig{Created: EvtTypeGroupCreated},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to wire the group stack: %w", err)
