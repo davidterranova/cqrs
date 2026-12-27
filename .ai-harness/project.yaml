@@ -26,6 +26,7 @@ runners:
   agent:
     runs_on: agent
     container: golang:1.27-trixie
+    options: "--privileged"   # the docker options of the container
     setup:
       # The engine runs every command of an agent, and the checks above, in a bubblewrap sandbox.
       - apt-get update && apt-get install -y --no-install-recommends bubblewrap
