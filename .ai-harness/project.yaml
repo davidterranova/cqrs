@@ -3,7 +3,7 @@
 workflows:
   default: feature
   enabled:   # the version new tickets are pinned to; existing tickets keep theirs
-    feature: 8
+    feature: 11
     bug: 1
 
 # Must pass, in this order, before an agent's change is pushed. They run in the checkout, inside
@@ -27,6 +27,8 @@ runners:
     runs_on: agent
     container: golang:1.27-trixie
     setup:
+      # The engine runs every command of an agent, and the checks above, in a bubblewrap sandbox.
+      - apt-get update && apt-get install -y --no-install-recommends bubblewrap
       - curl -fsSL -o /tmp/golangci-lint-install.sh https://raw.githubusercontent.com/golangci/golangci-lint/v2.15.0/install.sh && sh /tmp/golangci-lint-install.sh -b "$(go env GOPATH)/bin" v2.15.0
   sync:
     runs_on: ubuntu-latest
