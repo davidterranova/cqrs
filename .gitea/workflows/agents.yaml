@@ -31,7 +31,11 @@ jobs:
     # and bwrap (bubblewrap) with user namespaces allowed: agents run in the engine's sandbox.
     runs-on: agent
     timeout-minutes: 55
-    container: "golang:1.27-trixie"
+    container:
+      image: "golang:1.27-trixie"
+      # Added by hand, and overwritten by `harness upgrade`: put it back after each upgrade. The
+      # runner's job containers live in a Kata VM, where only this lets the engine's sandbox (bwrap) start.
+      options: --privileged
     env:
       FORGE_KIND: gitea
       FORGE_URL: ${{ github.server_url }}
