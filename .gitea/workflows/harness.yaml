@@ -28,8 +28,8 @@ jobs:
       FORGE_KIND: gitea
       FORGE_URL: ${{ github.server_url }}
       FORGE_REPO: ${{ github.repository }}
-      HARNESS_VERSION: v0.19.0
-      HARNESS_SHA256SUMS: b3efa19e505c462c940f1acb72265ec1fc11037fb26fe74f9ce342953d75f7c4   # the SHA-256 of the release's checksum file
+      HARNESS_VERSION: v0.21.0
+      HARNESS_SHA256SUMS: 8a4e258e705f642d2976d52854db08a8a0ca203e23cf2945a50925ff58ac5ef3   # the SHA-256 of the release's checksum file
       HARNESS_DOWNLOAD_URL: ${{ vars.HARNESS_DOWNLOAD_URL }}   # optional: a mirror of the releases
       FORGE_TOKEN: ${{ secrets.AI_BOT_TOKEN }}
     steps:
@@ -78,6 +78,9 @@ jobs:
       - name: Reconcile labels, boards and tickets
         if: github.event_name != 'issues' && github.event_name != 'pull_request'
         env:
+          # The kill switch. Under autonomy: auto, the reconcile merges the ready parts only when it gets a
+          # value here that does not pause the harness.
+          HARNESS_PAUSED: ${{ vars.HARNESS_PAUSED || 'false' }}
           # Optional: the store of interface mock-ups, emptied when a ticket closes.
           HARNESS_MOCKS_ENDPOINT: ${{ vars.HARNESS_MOCKS_ENDPOINT }}
           HARNESS_MOCKS_BUCKET: ${{ vars.HARNESS_MOCKS_BUCKET }}
