@@ -28,8 +28,8 @@ jobs:
       FORGE_KIND: gitea
       FORGE_URL: ${{ github.server_url }}
       FORGE_REPO: ${{ github.repository }}
-      HARNESS_VERSION: v0.16.1
-      HARNESS_SHA256SUMS: 604364638c05177e46d16bcff40014d206ec50011c0c580c9100bd31bb3abb86   # the SHA-256 of the release's checksum file
+      HARNESS_VERSION: v0.19.0
+      HARNESS_SHA256SUMS: b3efa19e505c462c940f1acb72265ec1fc11037fb26fe74f9ce342953d75f7c4   # the SHA-256 of the release's checksum file
       HARNESS_DOWNLOAD_URL: ${{ vars.HARNESS_DOWNLOAD_URL }}   # optional: a mirror of the releases
       FORGE_TOKEN: ${{ secrets.AI_BOT_TOKEN }}
     steps:
@@ -59,6 +59,14 @@ jobs:
           harness clone --depth 1 "$checkout"
       - name: Sync the ticket
         if: github.event_name == 'issues'
+        env:
+          # Optional: the store of interface mock-ups, emptied when a ticket closes.
+          HARNESS_MOCKS_ENDPOINT: ${{ vars.HARNESS_MOCKS_ENDPOINT }}
+          HARNESS_MOCKS_BUCKET: ${{ vars.HARNESS_MOCKS_BUCKET }}
+          HARNESS_MOCKS_PUBLIC_URL: ${{ vars.HARNESS_MOCKS_PUBLIC_URL }}
+          HARNESS_MOCKS_REGION: ${{ vars.HARNESS_MOCKS_REGION }}
+          HARNESS_MOCKS_ACCESS_KEY: ${{ secrets.HARNESS_MOCKS_ACCESS_KEY }}
+          HARNESS_MOCKS_SECRET_KEY: ${{ secrets.HARNESS_MOCKS_SECRET_KEY }}
         run: |
           cd "$HARNESS_CHECKOUT"
           harness sync-issue --issue "${{ github.event.issue.number }}" --sender "${{ github.event.sender.login }}"
@@ -69,6 +77,14 @@ jobs:
           harness sync-pull --pull "${{ github.event.pull_request.number }}"
       - name: Reconcile labels, boards and tickets
         if: github.event_name != 'issues' && github.event_name != 'pull_request'
+        env:
+          # Optional: the store of interface mock-ups, emptied when a ticket closes.
+          HARNESS_MOCKS_ENDPOINT: ${{ vars.HARNESS_MOCKS_ENDPOINT }}
+          HARNESS_MOCKS_BUCKET: ${{ vars.HARNESS_MOCKS_BUCKET }}
+          HARNESS_MOCKS_PUBLIC_URL: ${{ vars.HARNESS_MOCKS_PUBLIC_URL }}
+          HARNESS_MOCKS_REGION: ${{ vars.HARNESS_MOCKS_REGION }}
+          HARNESS_MOCKS_ACCESS_KEY: ${{ secrets.HARNESS_MOCKS_ACCESS_KEY }}
+          HARNESS_MOCKS_SECRET_KEY: ${{ secrets.HARNESS_MOCKS_SECRET_KEY }}
         run: |
           cd "$HARNESS_CHECKOUT"
           harness reconcile
