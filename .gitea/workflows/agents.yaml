@@ -4,6 +4,9 @@
 # ticket back. On a closed issue or pull request it closes a merged part and starts the parts that
 # `/ai start` left waiting for it; when nothing is unblocked, no agent runs and the Claude CLI is not
 # installed. Only the users in HARNESS_ALLOWED_USERS (and the repository owner) are served.
+# Two jobs: `plan` first decides, on the light runner of the board sync, whether any of this is due, and
+# writes nothing; `dispatch` then does it on the agent runner. `dispatch` does not start when nothing is
+# due, and it does start when the decision failed.
 name: agents
 on:
   issue_comment:
@@ -21,11 +24,82 @@ on:
   pull_request_review_comment:
     types: [created]
 
+# The issue events of one ticket share a group: one run in progress and one waiting, the newest, which
+# reads the ticket's state when it starts. A run in progress is never cancelled. Every other event has a
+# group of its own, so each comment, review and closed pull request gets its run.
+# This block takes at most 255 characters (keys and values as YAML, comments left out): a platform stores
+# it in a column of that size, and with a longer one creates no run at all, which only its log says.
+concurrency:
+  group: ${{ format('agents-{0}-{1}', github.event_name, github.event.comment.id || github.event.review.id || github.event.issue.number || format('{0}-{1}', github.event.pull_request.number, github.run_id)) }}
+  cancel-in-progress: false
+
 jobs:
-  dispatch:
+  plan:
     # Issue events and closed pull requests always run (a part may be due, including after the bot's
     # own move or merge); the bot's own comments and reviews never do.
     if: github.event_name == 'issues' || github.event_name == 'pull_request_target' || github.event.sender.login != vars.HARNESS_BOT_LOGIN
+    # Light and frequent, as the board sync: the runner (and container) that project.yaml's runners.sync
+    # names. No agent runs here: the job gets no Claude credential and needs no sandbox.
+    runs-on: ubuntu-latest
+    # The steps have limits of their own, which together stay under this one: a step that hangs fails the
+    # job, and `dispatch` starts, before the platform stops the job.
+    timeout-minutes: 10
+    outputs:
+      due: ${{ steps.decide.outputs.due }}
+    env:
+      FORGE_KIND: gitea
+      FORGE_URL: ${{ github.server_url }}
+      FORGE_REPO: ${{ github.repository }}
+      FORGE_TOKEN: ${{ secrets.AI_BOT_TOKEN }}
+      HARNESS_VERSION: v0.23.0
+      HARNESS_SHA256SUMS: 30dea3beba06e7b3d7ac3653d47a6e8d646b4e52b23a3b798bed61ea423a920a   # the SHA-256 of the release's checksum file
+      HARNESS_DOWNLOAD_URL: ${{ vars.HARNESS_DOWNLOAD_URL }}   # optional: a mirror of the releases
+      HARNESS_ALLOWED_USERS: ${{ vars.HARNESS_ALLOWED_USERS }}
+      HARNESS_PAUSED: ${{ vars.HARNESS_PAUSED }}   # "true" stops every agent (kill switch)
+    steps:
+      - name: Install the harness
+        # Downloads the pinned release, checks it against the checksums, and puts `harness` on the
+        # path. The download token, if you set one, is read-only and for this step alone: neither
+        # the engine's other commands nor the agents get it.
+        env:
+          HARNESS_DOWNLOAD_TOKEN: ${{ secrets.HARNESS_DOWNLOAD_TOKEN }}
+        run: |
+          base="${HARNESS_DOWNLOAD_URL:-https://git.cbx95.kitesize.fr/homelab/ai-harness/releases/download}"
+          installer="$(mktemp)"
+          if [ -n "${HARNESS_DOWNLOAD_TOKEN:-}" ]; then
+            printf 'header = "Authorization: token %s"\n' "$HARNESS_DOWNLOAD_TOKEN" |
+              curl -fsSL --retry 3 -K - -o "$installer" "${base%/}/$HARNESS_VERSION/install.sh"
+          else
+            curl -fsSL --retry 3 -o "$installer" "${base%/}/$HARNESS_VERSION/install.sh"
+          fi
+          sh "$installer" "$HARNESS_VERSION"
+        timeout-minutes: 4
+      - name: Fetch the project config
+        # The default branch only: .ai-harness holds the rules the decision reads. The bot's credentials
+        # go in a one-off header, never into the checkout. A directory of this run's own: the runner may
+        # keep files between jobs.
+        timeout-minutes: 2
+        run: |
+          checkout="$(mktemp -d)"
+          echo "HARNESS_CHECKOUT=$checkout" >> "$GITHUB_ENV"
+          harness clone --depth 1 "$checkout"
+      - name: Decide whether work is due
+        # Prints due=true or due=false; a decision that fails prints nothing, and `dispatch` starts.
+        id: decide
+        timeout-minutes: 3
+        run: |
+          cd "$HARNESS_CHECKOUT"
+          harness dispatch --plan --issue "${{ github.event.issue.number || github.event.pull_request.number }}" >> "$GITHUB_OUTPUT"
+      - name: Remove the checkout
+        # A runner that is not thrown away after the job keeps its files.
+        if: always()
+        run: |
+          if [ -n "${HARNESS_CHECKOUT:-}" ]; then rm -rf "$HARNESS_CHECKOUT"; fi
+  dispatch:
+    needs: plan
+    # Only a decision that nothing is due holds the agents back: a decision that failed or ran out of time
+    # starts them. A skipped one is the bot's own comment or review.
+    if: ${{ !cancelled() && needs.plan.result != 'skipped' && needs.plan.outputs.due != 'false' }}
     # Agent runs build and test code: they go to the runner (and container) that project.yaml's
     # runners.agent names. The runner needs Linux, sh, bash, curl, tar, git, sha256sum or shasum,
     # and bwrap (bubblewrap) with user namespaces allowed: agents run in the engine's sandbox.
@@ -41,8 +115,8 @@ jobs:
       FORGE_REPO: ${{ github.repository }}
       FORGE_TOKEN: ${{ secrets.AI_BOT_TOKEN }}
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-      HARNESS_VERSION: v0.21.0
-      HARNESS_SHA256SUMS: 8a4e258e705f642d2976d52854db08a8a0ca203e23cf2945a50925ff58ac5ef3   # the SHA-256 of the release's checksum file
+      HARNESS_VERSION: v0.23.0
+      HARNESS_SHA256SUMS: 30dea3beba06e7b3d7ac3653d47a6e8d646b4e52b23a3b798bed61ea423a920a   # the SHA-256 of the release's checksum file
       HARNESS_DOWNLOAD_URL: ${{ vars.HARNESS_DOWNLOAD_URL }}   # optional: a mirror of the releases
       HARNESS_INSTALL_CLAUDE: "true"   # install the Claude Code CLI the release pins when an agent is about to run
       # Optional: the store of interface mock-ups the designer publishes to. No agent gets the keys.
