@@ -40,7 +40,7 @@ jobs:
     if: github.event_name == 'issues' || github.event_name == 'pull_request_target' || github.event.sender.login != vars.HARNESS_BOT_LOGIN
     # Light and frequent, as the board sync: the runner (and container) that project.yaml's runners.sync
     # names. No agent runs here: the job gets no Claude credential and needs no sandbox.
-    runs-on: ubuntu-latest
+    runs-on: harness-control
     # The steps have limits of their own, which together stay under this one: a step that hangs fails the
     # job, and `dispatch` starts, before the platform stops the job.
     timeout-minutes: 10

@@ -22,7 +22,7 @@ jobs:
   board-sync:
     # Light and frequent: the runner (and container) that project.yaml's runners.sync names. The
     # runner needs sh, curl, tar, git and sha256sum or shasum.
-    runs-on: ubuntu-latest
+    runs-on: harness-control
     timeout-minutes: 10
     env:
       FORGE_KIND: gitea
