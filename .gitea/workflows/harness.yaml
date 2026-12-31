@@ -28,8 +28,8 @@ jobs:
       FORGE_KIND: gitea
       FORGE_URL: ${{ github.server_url }}
       FORGE_REPO: ${{ github.repository }}
-      HARNESS_VERSION: v0.23.0
-      HARNESS_SHA256SUMS: 30dea3beba06e7b3d7ac3653d47a6e8d646b4e52b23a3b798bed61ea423a920a   # the SHA-256 of the release's checksum file
+      HARNESS_VERSION: v0.25.0
+      HARNESS_SHA256SUMS: 97f5dcfbbaae546bf4bb9037fceb7b073f22fc23fff71c2b17ff60ea5c276569   # the SHA-256 of the release's checksum file
       HARNESS_DOWNLOAD_URL: ${{ vars.HARNESS_DOWNLOAD_URL }}   # optional: a mirror of the releases
       FORGE_TOKEN: ${{ secrets.AI_BOT_TOKEN }}
     steps:
