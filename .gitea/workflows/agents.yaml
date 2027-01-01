@@ -51,8 +51,8 @@ jobs:
       FORGE_URL: ${{ github.server_url }}
       FORGE_REPO: ${{ github.repository }}
       FORGE_TOKEN: ${{ secrets.AI_BOT_TOKEN }}
-      HARNESS_VERSION: v0.23.0
-      HARNESS_SHA256SUMS: 30dea3beba06e7b3d7ac3653d47a6e8d646b4e52b23a3b798bed61ea423a920a   # the SHA-256 of the release's checksum file
+      HARNESS_VERSION: v0.28.0
+      HARNESS_SHA256SUMS: cc7096b14e22734044c4ef5431c199bcecf9bb29e03d2f5cdb2b1865903c44ae   # the SHA-256 of the release's checksum file
       HARNESS_DOWNLOAD_URL: ${{ vars.HARNESS_DOWNLOAD_URL }}   # optional: a mirror of the releases
       HARNESS_ALLOWED_USERS: ${{ vars.HARNESS_ALLOWED_USERS }}
       HARNESS_PAUSED: ${{ vars.HARNESS_PAUSED }}   # "true" stops every agent (kill switch)
@@ -115,8 +115,8 @@ jobs:
       FORGE_REPO: ${{ github.repository }}
       FORGE_TOKEN: ${{ secrets.AI_BOT_TOKEN }}
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-      HARNESS_VERSION: v0.23.0
-      HARNESS_SHA256SUMS: 30dea3beba06e7b3d7ac3653d47a6e8d646b4e52b23a3b798bed61ea423a920a   # the SHA-256 of the release's checksum file
+      HARNESS_VERSION: v0.28.0
+      HARNESS_SHA256SUMS: cc7096b14e22734044c4ef5431c199bcecf9bb29e03d2f5cdb2b1865903c44ae   # the SHA-256 of the release's checksum file
       HARNESS_DOWNLOAD_URL: ${{ vars.HARNESS_DOWNLOAD_URL }}   # optional: a mirror of the releases
       HARNESS_INSTALL_CLAUDE: "true"   # install the Claude Code CLI the release pins when an agent is about to run
       # Optional: the store of interface mock-ups the designer publishes to. No agent gets the keys.
